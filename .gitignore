@@ -1,0 +1,67 @@
+# Database files
+*.db
+*.sqlite
+*.sqlite3
+data/
+
+# IDE and editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Operating system files
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Environment files
+.env
+.env.local
+.env.production
+
+# Docker
+.dockerignore
+
+# PHP specific
+vendor/
+composer.phar
+composer.lock
+
+# Cache
+cache/
+*.cache
+
+# Uploads (if any)
+uploads/
+files/
+
+# Backup files
+*.bak
+*.backup
+
+# Node modules (if any are added later)
+node_modules/
+npm-debug.log
+yarn-error.log
+
+# Coverage reports
+coverage/
+.nyc_output/
+
+# PHPUnit
+.phpunit.result.cache
+phpunit.xml
+
+# Local configuration
+config.local.php
+local.php

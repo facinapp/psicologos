@@ -1,0 +1,19 @@
+services:
+  web:
+    build: .
+    ports:
+      - "${PORT:-8080}:8080"
+    volumes:
+      - .:/var/www/html
+      - ./data:/var/www/html/data
+    environment:
+      - PHP_ENV=${PHP_ENV:-development}
+      - APP_PORT=${PORT:-8080}
+    working_dir: /var/www/html
+    command: php -S 0.0.0.0:8080 -t public
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 40s

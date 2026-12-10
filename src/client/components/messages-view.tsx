@@ -1,6 +1,13 @@
-/** Mensagens do dono — avisos manuais para os pacientes, com link wa.me. */
-import { useEffect, useState } from "preact/hooks";
+/** Mensagens do dono: avisos manuais para os pacientes, com link wa.me. */
+import { useState } from "preact/hooks";
 import { api } from "../api";
+import { useRecurso } from "../lib/use-recurso";
+import { Aviso } from "./ui/aviso";
+import { Card } from "./ui/card";
+import { EmptyState } from "./ui/empty-state";
+import { ErrorState } from "./ui/error-state";
+import { Field } from "./ui/field";
+import { Skeleton } from "./ui/skeleton";
 
 interface Mensagem {
   id: number;
@@ -23,23 +30,13 @@ interface Envio {
 }
 
 export function MessagesView() {
-  const [mensagens, setMensagens] = useState<Mensagem[]>([]);
+  const rec = useRecurso(() => api<{ mensagens: Mensagem[] }>("GET", "/api/mensagens"), "msgs");
+  const mensagens = rec.dados?.mensagens ?? [];
   const [titulo, setTitulo] = useState("");
   const [texto, setTexto] = useState("");
   const [aberta, setAberta] = useState<null | { id: number; titulo: string; envios: Envio[] }>(null);
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
-
-  async function carregar() {
-    try {
-      const d = await api<{ mensagens: Mensagem[] }>("GET", "/api/mensagens");
-      setMensagens(d.mensagens);
-    } catch (e) {
-      setErro((e as Error).message);
-    }
-  }
-
-  useEffect(() => { carregar(); }, []);
 
   async function criar() {
     setErro("");
@@ -48,7 +45,7 @@ export function MessagesView() {
       await api("POST", "/api/mensagens", { titulo, mensagem: texto });
       setTitulo("");
       setTexto("");
-      await carregar();
+      await rec.recarregar();
     } catch (e) {
       setErro((e as Error).message);
     } finally {
@@ -69,7 +66,7 @@ export function MessagesView() {
     try {
       await api("POST", `/api/mensagens/${mensagemId}/envios/${envioId}/enviado`);
       if (aberta) await abrir(mensagemId, aberta.titulo);
-      await carregar();
+      await rec.recarregar();
     } catch (e) {
       setErro((e as Error).message);
     }
@@ -77,43 +74,51 @@ export function MessagesView() {
 
   return (
     <div>
-      {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
+      <h1 class="titulo">Mensagens</h1>
+      <p class="subtitulo">Um aviso para os pacientes. O envio continua no seu WhatsApp.</p>
+      <Aviso tipo="erro" texto={erro} />
 
-      <h3 style={{ fontSize: 18, margin: "8px 0 12px" }}>Nova mensagem</h3>
+      <h2 class="secao">Nova mensagem</h2>
       <p style={{ color: "#57534C", fontSize: 14, margin: "0 0 12px" }}>
         Use {"{nome}"} para o primeiro nome do paciente. Nada é enviado sozinho: você toca em
         "Enviar no WhatsApp" e o WhatsApp abre no seu celular, com a mensagem pronta.
       </p>
-      <label class="label" htmlFor="msg-titulo">Título</label>
-      <input id="msg-titulo" class="field" placeholder="Ex.: Sessão extra de sábado" value={titulo} onInput={(e) => setTitulo((e.target as HTMLInputElement).value)} />
-      <div style={{ marginTop: 12 }}>
-        <label class="label" htmlFor="msg-texto">Mensagem</label>
+      <Field label="Título" htmlFor="msg-titulo">
+        <input id="msg-titulo" class="field" placeholder="Ex.: Sessão extra de sábado" value={titulo} onInput={(e) => setTitulo((e.target as HTMLInputElement).value)} />
+      </Field>
+      <Field label="Mensagem" htmlFor="msg-texto">
         <textarea
-          id="msg-texto" class="field" style={{ height: 104, padding: 12, resize: "vertical" }}
+          id="msg-texto" class="field area"
           placeholder="Oi, {nome}! ..."
           value={texto}
           onInput={(e) => setTexto((e.target as HTMLTextAreaElement).value)}
         />
-      </div>
+      </Field>
       <button class="btn-primary" style={{ marginTop: 16 }} disabled={carregando || !titulo || !texto} onClick={criar}>
         {carregando ? "Criando..." : "Criar mensagem"}
       </button>
 
-      <h3 style={{ fontSize: 18, margin: "24px 0 12px" }}>Mensagens</h3>
-      {mensagens.length === 0 && <p style={{ color: "#57534C" }}>Nenhuma mensagem ainda.</p>}
+      <h2 class="secao">Enviadas</h2>
+      {rec.carregando && <Skeleton linhas={2} />}
+      {rec.erro && <ErrorState mensagem={rec.erro} onRetry={rec.recarregar} />}
+      {!rec.carregando && !rec.erro && mensagens.length === 0 && (
+        <EmptyState
+          titulo="Nenhuma mensagem ainda"
+          texto="Escreva o aviso aqui em cima. Use {nome} para o primeiro nome de cada paciente."
+          acao="Escrever a primeira"
+          onAcao={() => document.getElementById("msg-titulo")?.focus()}
+        />
+      )}
       {mensagens.map((m) => (
-        <div key={m.id} class="card" style={{ marginBottom: 12 }}>
+        <Card key={m.id}>
           <p style={{ margin: 0, fontWeight: 600 }}>{m.titulo}</p>
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>
             {m.enviados ?? 0} de {m.envios ?? 0} enviados
           </p>
-          <button
-            style={{ background: "none", border: "none", color: "#12663D", fontWeight: 600, padding: "8px 0 0", cursor: "pointer" }}
-            onClick={() => abrir(m.id, m.titulo)}
-          >
+          <button type="button" class="btn-ghost" onClick={() => abrir(m.id, m.titulo)}>
             Ver envios
           </button>
-        </div>
+        </Card>
       ))}
 
       {aberta && (
@@ -137,10 +142,7 @@ export function MessagesView() {
               )}
             </div>
           ))}
-          <button
-            style={{ background: "none", border: "none", color: "#12663D", fontWeight: 600, padding: "8px 0 0", cursor: "pointer" }}
-            onClick={() => setAberta(null)}
-          >
+          <button type="button" class="btn-ghost" onClick={() => setAberta(null)}>
             Fechar
           </button>
         </div>

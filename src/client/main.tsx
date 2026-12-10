@@ -9,7 +9,7 @@ import "./styles.css";
 //   /          landing do consultório (vitrine + agendamento)
 //   /agendar   agenda pública em 3 passos
 //   /p/<slug>  página pública de um consultório (um link por empresa)
-//   /painel    painel do dono (PIN na primeira entrada; modo piloto aberto)
+//   /painel    painel do dono (conta ou PIN; um módulo por tela)
 const path = window.location.pathname;
 if (path.startsWith("/agendar")) {
   render(<Agendar />, document.getElementById("app")!);

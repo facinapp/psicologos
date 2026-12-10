@@ -1,6 +1,9 @@
-/** Configurações do consultório — horários, antecedência, lembretes, sinal e assinatura. */
+/** Ajustes do consultório: nome, horários, antecedência, lembretes, sinal e assinatura. */
 import { useEffect, useState } from "preact/hooks";
 import { api } from "../api";
+import { Aviso } from "./ui/aviso";
+import { ErrorState } from "./ui/error-state";
+import { Skeleton } from "./ui/skeleton";
 
 interface DiaHorario {
   aberto: boolean;
@@ -34,11 +37,18 @@ export function SettingsView() {
   const [ok, setOk] = useState("");
   const [carregando, setCarregando] = useState(false);
 
-  useEffect(() => {
+  const [carregandoTela, setCarregandoTela] = useState(true);
+
+  function carregar() {
+    setCarregandoTela(true);
+    setErro("");
     api<Settings>("GET", "/api/settings")
-      .then(setSettings)
-      .catch((e) => setErro(e.message));
-  }, []);
+      .then((s) => setSettings(s))
+      .catch((e) => setErro(e instanceof Error ? e.message : "Não foi possível carregar."))
+      .finally(() => setCarregandoTela(false));
+  }
+
+  useEffect(() => { carregar(); }, []);
 
   async function salvar() {
     if (!settings) return;
@@ -47,7 +57,7 @@ export function SettingsView() {
     setCarregando(true);
     try {
       await api("PUT", "/api/settings", settings);
-      setOk("Configurações salvas.");
+      setOk("Ajustes salvos.");
     } catch (e) {
       setErro((e as Error).message);
     } finally {
@@ -55,14 +65,31 @@ export function SettingsView() {
     }
   }
 
-  if (!settings) return <p style={{ color: "#57534C" }}>Carregando...</p>;
+  if (carregandoTela) {
+    return (
+      <div>
+        <h1 class="titulo">Ajustes</h1>
+        <Skeleton />
+      </div>
+    );
+  }
+  if (!settings) {
+    return (
+      <div>
+        <h1 class="titulo">Ajustes</h1>
+        <ErrorState mensagem={erro || "Não foi possível carregar os ajustes."} onRetry={carregar} />
+      </div>
+    );
+  }
 
   return (
     <div>
-      {erro && <p style={{ color: "#8B1D1D", background: "#FBE6E4", border: "1px solid #C8524B", borderRadius: 12, padding: 12 }}>{erro}</p>}
-      {ok && <p style={{ color: "#0D4F2F", background: "#E3F1EA", borderRadius: 12, padding: 12 }}>{ok}</p>}
+      <h1 class="titulo">Ajustes</h1>
+      <p class="subtitulo">O nome, o endereço e os horários que o paciente vê.</p>
+      <Aviso tipo="erro" texto={erro} />
+      <Aviso tipo="ok" texto={ok} />
 
-      <h3 style={{ fontSize: 18, margin: "8px 0 12px" }}>O consultório</h3>
+      <h2 class="secao">O consultório</h2>
       <label class="label" htmlFor="cfg-nome">Nome do consultório</label>
       <input id="cfg-nome" class="field" value={settings.nome} onInput={(e) => setSettings({ ...settings, nome: (e.target as HTMLInputElement).value })} />
       <div style={{ marginTop: 12 }}>
@@ -214,7 +241,7 @@ export function SettingsView() {
       </div>
 
       <button class="btn-primary" style={{ marginTop: 24 }} disabled={carregando} onClick={salvar}>
-        {carregando ? "Salvando..." : "Salvar configurações"}
+        {carregando ? "Salvando..." : "Salvar ajustes"}
       </button>
     </div>
   );

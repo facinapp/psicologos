@@ -14,9 +14,13 @@
  * Com CF_ACCESS_AUD="PREENCHER_APOS_ACCESS" (placeholder, aplicação
  * ainda não criada), o Access conta como não configurado.
  *
- * `requireOwnerStrict` é para as rotas do dono mais sensíveis
- * (`/api/owner/*`): com o Access configurado, só o JWT do Access entra;
- * sem Access configurado, só o token do PIN entra. Nunca modo piloto.
+ * `requireOwnerStrict` cobre `/api/owner/*`. Com o Access configurado,
+ * entra qualquer credencial válida: JWT do Access OU token da conta/PIN
+ * assinado com o `jwt_secret` da linha `owner_auth` daquele tenant.
+ * Sem credencial válida, 401. Nunca modo aberto nesse caso. O tenant
+ * dentro do token tem de ser o tenant resolvido.
+ * Sem Access configurado, segue o contrato do piloto: token quando há
+ * PIN, aberto só enquanto ninguém criou PIN.
  */
 import { get, run } from "../db.ts";
 import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, isValidPin } from "./owner-crypto.ts";
@@ -119,30 +123,53 @@ export async function loginOwnerPin(
   return { ok: true, token: await signOwnerToken(secret, tenant, 24 * 60 * 60) };
 }
 
+type OwnerCtx = { env?: Record<string, unknown>; req?: { header?: (name: string) => string | undefined } };
+
+function bearerToken(c: OwnerCtx): string {
+  const auth = c.req?.header?.("authorization") ?? "";
+  return auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+}
+
+/**
+ * Segredos que podem ter assinado o token deste tenant. O da linha
+ * `owner_auth` vem primeiro: conta e PIN gravam o JWT com ele. O segredo
+ * de ambiente entra depois, porque o login por PIN usa `FACIN_JWT_SECRET`
+ * quando essa variável existe.
+ */
+async function secretsDoDono(c: OwnerCtx, tenant: string): Promise<string[]> {
+  const row = await getOwnerAuth(tenant);
+  const secrets: string[] = [];
+  if (row?.jwt_secret) secrets.push(row.jwt_secret);
+  const env = envSecret(c);
+  if (env && !secrets.includes(env)) secrets.push(env);
+  return secrets;
+}
+
+/** Token da conta ou do PIN, válido só se o tenant do JWT for o resolvido. */
+async function claimsDoToken(c: OwnerCtx, tenant: string, token: string): Promise<OwnerClaims | null> {
+  if (!token) return null;
+  for (const secret of await secretsDoDono(c, tenant)) {
+    if (await verifyOwnerToken(token, secret, tenant)) return { tenant, iss: "pin" };
+  }
+  return null;
+}
+
 /**
  * Valida o token do dono de um pedido. Devolve os claims ou null.
- * Ordem: JWT do Access (plano A) -> token do PIN -> modo piloto aberto
- * (só quando não há PIN nem Access configurado).
+ * Ordem: JWT do Access (plano A) -> token da conta/PIN -> modo piloto
+ * aberto (só quando não há PIN nem Access configurado).
  */
-export async function verifyOwner(
-  c: { env?: Record<string, unknown>; req?: { header?: (name: string) => string | undefined } },
-): Promise<OwnerClaims | null> {
+export async function verifyOwner(c: OwnerCtx): Promise<OwnerClaims | null> {
   const tenant = tenantId(c);
   const access = await verifyAccessRequest(c);
   if (access) return { tenant, email: access.email, iss: access.iss };
-  const auth = c.req?.header?.("authorization") ?? "";
-  const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+  const token = bearerToken(c);
   if (!token) {
     if (accessConfigured(c)) return null;
     if (await ownerHasPin(c, tenant)) return null;
     return { tenant };
   }
-  const row = await getOwnerAuth(tenant);
-  const secret = envSecret(c) ?? row?.jwt_secret ?? null;
-  if (!secret) return null;
-  const valid = await verifyOwnerToken(token, secret, tenant);
-  if (!valid) return null;
-  return { tenant, iss: "pin" };
+  return claimsDoToken(c, tenant, token);
 }
 
 /** Guarda de rota do dono: sem login válido, 401. */
@@ -153,19 +180,23 @@ export async function requireOwner(
 }
 
 /**
- * Guarda estrita, para as rotas que a aplicação Access cobre
- * (`/api/owner/*`): com o Access configurado, só o JWT do Access entra —
- * o edge garante o header `CF-Access-JWT-Assertion` nesses caminhos
- * para quem passou pelo login. Sem Access configurado, vale o mesmo
- * que verifyOwner: token do PIN quando há PIN, modo piloto aberto
- * quando não há PIN nem Access (mesma semântica da mecânica).
+ * Guarda das rotas `/api/owner/*`.
+ *
+ * Com o Access configurado, qualquer credencial válida entra: JWT do
+ * Access OU token da conta/PIN conferido com o `jwt_secret` da linha
+ * `owner_auth` deste tenant. Sem credencial válida, null (a rota responde
+ * 401). Nunca modo aberto. Token de outro tenant não passa, porque a
+ * conferência exige o tenant resolvido.
+ *
+ * Sem Access configurado, vale verifyOwner: token quando há PIN, piloto
+ * aberto só enquanto não existe PIN.
  */
-export async function requireOwnerStrict(
-  c: { env?: Record<string, unknown>; req?: { header?: (name: string) => string | undefined } },
-): Promise<OwnerClaims | null> {
+export async function requireOwnerStrict(c: OwnerCtx): Promise<OwnerClaims | null> {
   const tenant = tenantId(c);
   const access = await verifyAccessRequest(c);
   if (access) return { tenant, email: access.email, iss: access.iss };
+  const claims = await claimsDoToken(c, tenant, bearerToken(c));
+  if (claims) return claims;
   if (accessConfigured(c)) return null;
   return verifyOwner(c);
 }

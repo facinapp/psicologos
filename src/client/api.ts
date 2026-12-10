@@ -27,19 +27,35 @@ export function getTenant(): string | null {
   }
 }
 
+function mensagemFalha(status: number, data: { error?: unknown }): string {
+  const bruto = typeof data.error === "string" ? data.error.trim() : "";
+  if (bruto && !/^(failed|error|unauthorized|forbidden|not found|internal|network|bad request|unexpected)/i.test(bruto)) {
+    return bruto;
+  }
+  if (status === 401) return "Entre com a sua conta para continuar.";
+  if (status === 403) return "Você não tem acesso a isto.";
+  if (status === 404) return "Não encontramos o que você pediu.";
+  if (status === 409) return "Isto já existe ou entrou em conflito.";
+  if (status >= 500) return "O consultório não respondeu. Tente de novo.";
+  return "Não foi possível concluir. Tente de novo.";
+}
+
 export async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
   const token = getToken();
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
-  const res = await fetch(path, {
-    method,
-    headers,
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error((data as { error?: string }).error || `Erro ${res.status}`);
+  let res: Response;
+  try {
+    res = await fetch(path, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch {
+    throw new Error("Sem conexão. Verifique a internet e tente de novo.");
   }
+  const data = await res.json().catch(() => ({})) as { error?: unknown };
+  if (!res.ok) throw new Error(mensagemFalha(res.status, data));
   return data as T;
 }
 
@@ -57,6 +73,7 @@ export interface Sessão {
 export interface Psicólogo {
   id: number;
   name: string;
+  email?: string;
   title: string;
   crp?: string;
   color?: string;

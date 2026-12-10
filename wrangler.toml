@@ -20,7 +20,7 @@ FACIN_SHOP_NAME = "Consultório Piloto"
 # /api/owner/* + /painel*, Google + One-time PIN, política só
 # usefacin@gmail.com). AUD real entra aqui quando a aplicação existir.
 CF_ACCESS_TEAM_DOMAIN = "facin.cloudflareaccess.com"
-CF_ACCESS_AUD = "PREENCHER_APOS_ACCESS"
+CF_ACCESS_AUD = "eae9989a32aa300f4c5dc751d8d5333709d1c72775a23c75e2879bff92ede11c"
 
 # Serve o SPA (dist/) — /agendar cai no index.html via SPA fallback;
 # /api/* e /privacidade vão para o Worker primeiro.

@@ -147,7 +147,7 @@ export function Agendar() {
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
             {sucesso.credito_origem === "pacote" && "Pago com o seu pacote de sessões."}
             {sucesso.credito_origem === "assinatura" && "Pago com a sua assinatura."}
-            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)} — pague no consultório.`}
+            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)}. Pague no consultório.`}
           </p>
         </div>
         {sucesso.pix_payload && (
@@ -248,7 +248,7 @@ export function Agendar() {
           >
             <option value={0}>Qualquer psicólogo</option>
             {psicologos.map((p) => (
-              <option key={p.id} value={p.id}>{p.name} — {p.title}{p.crp ? ` · ${p.crp}` : ""}</option>
+              <option key={p.id} value={p.id}>{p.name}{p.title ? `, ${p.title}` : ""}{p.crp ? ` · ${p.crp}` : ""}</option>
             ))}
           </select>
 

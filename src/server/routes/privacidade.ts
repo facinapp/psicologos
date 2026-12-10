@@ -43,7 +43,7 @@ export const PRIVACIDADE_HTML = `<!doctype html>
 <main>
   <p class="marca">facin.app</p>
   <h1>Política de Privacidade</h1>
-  <p>psicologos.facin.app é a plataforma de agendamento e gestão para consultórios.</p>
+  <p>psicologos.facin.app é o agendamento do consultório: sessões, horários e o painel de quem atende.</p>
 
   <h2>Dados que coletamos</h2>
   <ul>
@@ -67,7 +67,7 @@ export const PRIVACIDADE_HTML = `<!doctype html>
   <p><a href="mailto:usefacin@gmail.com">usefacin@gmail.com</a></p>
 
   <p><a class="voltar" href="/">← Voltar para o agendamento</a></p>
-  <footer>psicologos.facin.app. Agendamento e gestão para consultórios.</footer>
+  <footer>psicologos.facin.app. Sessões e horários do consultório.</footer>
 </main>
 </body>
 </html>`;

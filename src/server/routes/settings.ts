@@ -85,7 +85,7 @@ settingsRoutes.post("/api/settings/folgas", async (c) => {
   const body = await c.req.json().catch(() => null) as { psicologo_id?: number; dia_semana?: number } | null;
   const psicologoId = Number(body?.psicologo_id ?? 0);
   const dia = Number(body?.dia_semana ?? -1);
-  if (!Number.isInteger(psicologoId) || psicologoId <= 0) return c.json({ error: "Escolha o psicologo." }, 400);
+  if (!Number.isInteger(psicologoId) || psicologoId <= 0) return c.json({ error: "Escolha o psicólogo." }, 400);
   if (!Number.isInteger(dia) || dia < 0 || dia > 6) return c.json({ error: "Dia inválido." }, 400);
   const psicologo = await get<{ id: number }>(
     "SELECT id FROM psicologos WHERE id = ? AND tenant_id = ?", [psicologoId, tenant],

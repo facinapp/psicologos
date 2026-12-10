@@ -1,9 +1,11 @@
-/** Login do dono — PIN (teclado numérico) ou conta (Google / e-mail e senha). */
-import { useState } from "preact/hooks";
+/** Entrada do dono: PIN do consultório ou conta com e-mail e senha. */
+import { useEffect, useState } from "preact/hooks";
 import { api, setToken } from "../api";
+import { RecuperarSenhaView } from "./recuperar-senha-view";
 
 export function LoginView(props: { onLogin: (tenant: string) => void }) {
-  const [modo, setModo] = useState<"pin" | "conta">("pin");
+  const [modo, setModo] = useState<"pin" | "conta">("conta");
+  const [recuperar, setRecuperar] = useState(false);
   const [pin, setPin] = useState("");
   const [email, setEmail] = useState("");
   const [senha, setSenha] = useState("");
@@ -12,14 +14,19 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
   const [erro, setErro] = useState("");
   const [carregando, setCarregando] = useState(false);
   const [criarPin, setCriarPin] = useState(false);
+  const [nomeNegocio, setNomeNegocio] = useState("");
+
+  useEffect(() => {
+    api<{ nome: string }>("GET", "/api/public/consultorio")
+      .then((d) => setNomeNegocio(d.nome || ""))
+      .catch(() => {});
+  }, []);
 
   async function entrarPin() {
     setErro("");
     setCarregando(true);
     try {
-      if (criarPin) {
-        await api("POST", "/api/owner/setup", { pin });
-      }
+      if (criarPin) await api("POST", "/api/owner/setup", { pin });
       const d = await api<{ token: string; tenant: string }>("POST", "/api/owner/login", { pin });
       setToken(d.token, d.tenant);
       props.onLogin(d.tenant);
@@ -27,7 +34,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
       const msg = (e as Error).message;
       if (msg.includes("Nenhum PIN criado")) {
         setCriarPin(true);
-        setErro("Crie o PIN de acesso do painel (4 a 8 dígitos). Só a primeira vez.");
+        setErro("Crie o PIN de acesso do painel, de 4 a 8 dígitos. Só a primeira vez.");
       } else {
         setErro(msg);
       }
@@ -41,9 +48,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
     setCarregando(true);
     try {
       const path = cadastro ? "/api/auth/cadastro" : "/api/auth/login";
-      const body = cadastro
-        ? { email, senha, nome_psicologos: nomeEstudio }
-        : { email, senha };
+      const body = cadastro ? { email, senha, nome_psicologos: nomeEstudio } : { email, senha };
       const d = await api<{ token: string; tenant: string }>("POST", path, body);
       setToken(d.token, d.tenant);
       props.onLogin(d.tenant);
@@ -54,28 +59,42 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
     }
   }
 
+  if (recuperar) {
+    return (
+      <RecuperarSenhaView
+        onPin={() => { setRecuperar(false); setModo("pin"); setErro(""); }}
+        onVoltar={() => { setRecuperar(false); setModo("conta"); setErro(""); }}
+      />
+    );
+  }
+
   return (
     <div style={{ maxWidth: 480, margin: "0 auto", padding: "20px" }}>
-      <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 4px" }}>facin</p>
-      <h1 style={{ fontSize: 28, margin: "0 0 4px" }}>Painel do dono</h1>
-      <p style={{ color: "#57534C", margin: "0 0 20px" }}>
-        Entre com o PIN do consultório ou com a sua conta.
+      <p style={{ fontWeight: 700, fontSize: 28, color: "#12663D", margin: "24px 0 4px", letterSpacing: "-0.02em" }}>facin</p>
+      <p style={{ margin: 0, color: "#57534C", fontSize: 14 }}>Consultório de psicologia</p>
+      <h1 style={{ fontSize: 28, margin: "12px 0 4px", letterSpacing: "-0.02em" }}>
+        {nomeNegocio || "Painel do consultório"}
+      </h1>
+      <p style={{ color: "#4A4640", margin: "0 0 20px" }}>
+        Entre com a conta de quem cuida do consultório, ou com o PIN.
       </p>
 
       <div style={{ display: "flex", gap: 8, marginBottom: 20 }}>
         <button
-          class="btn-secondary"
-          style={{ background: modo === "pin" ? "#E3F1EA" : undefined, borderColor: modo === "pin" ? "#12663D" : undefined }}
-          onClick={() => setModo("pin")}
-        >
-          PIN
-        </button>
-        <button
+          type="button"
           class="btn-secondary"
           style={{ background: modo === "conta" ? "#E3F1EA" : undefined, borderColor: modo === "conta" ? "#12663D" : undefined }}
-          onClick={() => setModo("conta")}
+          onClick={() => { setModo("conta"); setErro(""); }}
         >
           Conta
+        </button>
+        <button
+          type="button"
+          class="btn-secondary"
+          style={{ background: modo === "pin" ? "#E3F1EA" : undefined, borderColor: modo === "pin" ? "#12663D" : undefined }}
+          onClick={() => { setModo("pin"); setErro(""); }}
+        >
+          PIN
         </button>
       </div>
 
@@ -87,6 +106,9 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
 
       {modo === "pin" && (
         <div>
+          <p style={{ color: "#57534C", margin: "0 0 12px", fontSize: 14 }}>
+            O PIN é o acesso rápido deste consultório, de 4 a 8 números.
+          </p>
           <label class="label" htmlFor="pin">{criarPin ? "Crie o PIN de acesso" : "PIN de acesso"}</label>
           <input
             id="pin"
@@ -96,32 +118,27 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
             maxLength={8}
             value={pin}
             onInput={(e) => setPin((e.target as HTMLInputElement).value.replace(/\D/g, "").slice(0, 8))}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") entrarPin();
-            }}
+            onKeyDown={(e) => { if (e.key === "Enter") entrarPin(); }}
           />
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 8, marginTop: 12 }}>
             {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => (
-              <button
-                key={n}
-                class="btn-secondary"
-                onClick={() => setPin((p) => (p + String(n)).slice(0, 8))}
-              >
-                {n}
-              </button>
+              <button key={n} type="button" class="btn-secondary" onClick={() => setPin((p) => (p + String(n)).slice(0, 8))}>{n}</button>
             ))}
-            <button class="btn-secondary" onClick={() => setPin("")}>Limpar</button>
-            <button class="btn-secondary" onClick={() => setPin((p) => (p + "0").slice(0, 8))}>0</button>
-            <button class="btn-secondary" onClick={() => setPin((p) => p.slice(0, -1))}>Apagar</button>
+            <button type="button" class="btn-secondary" onClick={() => setPin("")}>Limpar</button>
+            <button type="button" class="btn-secondary" onClick={() => setPin((p) => (p + "0").slice(0, 8))}>0</button>
+            <button type="button" class="btn-secondary" onClick={() => setPin((p) => p.slice(0, -1))}>Apagar</button>
           </div>
-          <button class="btn-primary" style={{ marginTop: 16 }} disabled={carregando || pin.length < 4} onClick={entrarPin}>
-            {carregando ? "Entrando..." : criarPin ? "Criar PIN e entrar" : "Entrar"}
+          <button type="button" class="btn-primary" style={{ marginTop: 16 }} disabled={carregando || pin.length < 4} onClick={entrarPin}>
+            {carregando ? "Entrando..." : criarPin ? "Criar PIN e entrar" : "Entrar com o PIN"}
           </button>
         </div>
       )}
 
       {modo === "conta" && (
         <div>
+          <p style={{ color: "#57534C", margin: "0 0 12px", fontSize: 14 }}>
+            E-mail e senha de quem criou o consultório.
+          </p>
           {cadastro && (
             <div style={{ marginBottom: 16 }}>
               <label class="label" htmlFor="nome-psicologos">Nome do consultório</label>
@@ -139,6 +156,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
             id="email"
             class="field"
             inputMode="email"
+            autoComplete="username"
             placeholder="voce@exemplo.com"
             value={email}
             onInput={(e) => setEmail((e.target as HTMLInputElement).value)}
@@ -149,19 +167,24 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
               id="senha"
               class="field"
               type="password"
+              autoComplete={cadastro ? "new-password" : "current-password"}
               placeholder="Sua senha"
               value={senha}
               onInput={(e) => setSenha((e.target as HTMLInputElement).value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") entrarConta();
-              }}
+              onKeyDown={(e) => { if (e.key === "Enter") entrarConta(); }}
             />
           </div>
-          <button class="btn-primary" style={{ marginTop: 20 }} disabled={carregando} onClick={entrarConta}>
+          {!cadastro && (
+            <button type="button" class="btn-ghost" onClick={() => { setRecuperar(true); setErro(""); }}>
+              Esqueci a senha
+            </button>
+          )}
+          <button type="button" class="btn-primary" style={{ marginTop: 8 }} disabled={carregando || !email || !senha} onClick={entrarConta}>
             {carregando ? "Entrando..." : cadastro ? "Criar conta e entrar" : "Entrar"}
           </button>
           <button
-            style={{ background: "none", border: "none", color: "#12663D", fontWeight: 600, marginTop: 16, cursor: "pointer", width: "100%" }}
+            type="button"
+            class="btn-ghost"
             onClick={() => { setCadastro(!cadastro); setErro(""); }}
           >
             {cadastro ? "Já tenho conta" : "Criar conta do consultório"}

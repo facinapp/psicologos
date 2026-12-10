@@ -5,8 +5,9 @@
  *   { "0": { "aberto": false, "inicio": "07:00", "fim": "21:00" }, ... }
  * Sem linha no banco, valem os padrões: seg–sex 07:00–21:00, sábado
  * 08:00–13:00, domingo fechado, antecedência mínima 60 min, intervalo
- * entre sessões 30 min. A /agendar e a disponibilidade leem daqui — nunca
- * de horário fixo no código.
+ * entre sessões 30 min. A /agendar e a disponibilidade leem daqui, nunca
+ * de horário fixo no código. Se `configuracoes.nome` estiver vazio, o
+ * nome mostrado é o de `tenants.nome`. Salvar grava em `configuracoes.nome`.
  */
 import { get, query, run } from "../db.ts";
 import { isValidTimeBR } from "../../shared/format.ts";
@@ -116,26 +117,36 @@ export async function getSettings(tenant: string): Promise<Settings> {
     assinatura_sessoes_mes: number; assinatura_ativo: number;
   }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, assinatura_nome, assinatura_preco, assinatura_sessoes_mes, assinatura_ativo FROM configuracoes WHERE tenant_id = ?", [tenant])
     .catch(() => null);
-  if (!row) return defaultSettings();
-  const parsed = parseHorarios(safeJson(row.horarios));
-  const janelas = parseLembreteJanelas(safeJson(row.lembrete_janelas));
   const base = defaultSettings();
-  return {
-    nome: row.nome ?? "",
-    whatsapp: row.whatsapp ?? "",
-    endereco: row.endereco ?? "",
-    antecedencia_minima_min: Number.isFinite(row.antecedencia_minima_min) ? row.antecedencia_minima_min : base.antecedencia_minima_min,
-    intervalo_min: Number.isFinite(row.intervalo_min) ? row.intervalo_min : base.intervalo_min,
-    horarios: parsed ?? base.horarios,
-    lembrete_janelas: janelas ?? base.lembrete_janelas,
-    retorno_dias: Number.isFinite(row.retorno_dias) && row.retorno_dias > 0 ? row.retorno_dias : base.retorno_dias,
-    sinal_tipo: parseSinalTipo(row.sinal_tipo) ?? base.sinal_tipo,
-    sinal_valor: Number.isFinite(row.sinal_valor) && row.sinal_valor >= 0 ? row.sinal_valor : 0,
-    assinatura_nome: row.assinatura_nome ?? "",
-    assinatura_preco: Number.isFinite(row.assinatura_preco) && row.assinatura_preco >= 0 ? row.assinatura_preco : 0,
-    assinatura_sessoes_mes: Number.isFinite(row.assinatura_sessoes_mes) && row.assinatura_sessoes_mes >= 0 ? row.assinatura_sessoes_mes : 0,
-    assinatura_ativo: Number(row.assinatura_ativo) === 1,
-  };
+  const parsed = row ? parseHorarios(safeJson(row.horarios)) : null;
+  const janelas = row ? parseLembreteJanelas(safeJson(row.lembrete_janelas)) : null;
+  const montado: Settings = !row
+    ? { ...base }
+    : {
+      nome: row.nome ?? "",
+      whatsapp: row.whatsapp ?? "",
+      endereco: row.endereco ?? "",
+      antecedencia_minima_min: Number.isFinite(row.antecedencia_minima_min) ? row.antecedencia_minima_min : base.antecedencia_minima_min,
+      intervalo_min: Number.isFinite(row.intervalo_min) ? row.intervalo_min : base.intervalo_min,
+      horarios: parsed ?? base.horarios,
+      lembrete_janelas: janelas ?? base.lembrete_janelas,
+      retorno_dias: Number.isFinite(row.retorno_dias) && row.retorno_dias > 0 ? row.retorno_dias : base.retorno_dias,
+      sinal_tipo: parseSinalTipo(row.sinal_tipo) ?? base.sinal_tipo,
+      sinal_valor: Number.isFinite(row.sinal_valor) && row.sinal_valor >= 0 ? row.sinal_valor : 0,
+      assinatura_nome: row.assinatura_nome ?? "",
+      assinatura_preco: Number.isFinite(row.assinatura_preco) && row.assinatura_preco >= 0 ? row.assinatura_preco : 0,
+      assinatura_sessoes_mes: Number.isFinite(row.assinatura_sessoes_mes) && row.assinatura_sessoes_mes >= 0 ? row.assinatura_sessoes_mes : 0,
+      assinatura_ativo: Number(row.assinatura_ativo) === 1,
+    };
+  if (!montado.nome.trim()) {
+    const empresa = await get<{ nome: string }>(
+      "SELECT nome FROM tenants WHERE tenant_id = ?",
+      [tenant],
+    ).catch(() => null);
+    const herdado = (empresa?.nome ?? "").trim();
+    if (herdado) montado.nome = herdado;
+  }
+  return montado;
 }
 
 function safeJson(text: string): unknown {

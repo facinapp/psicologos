@@ -20,7 +20,7 @@ interface Caixa {
 
 const FORMAS: Record<string, string> = { pix: "Pix", dinheiro: "Dinheiro", cartao: "Cartão" };
 
-export function CaixaView() {
+export function CaixaView(props: { onAbrirMes?: () => void }) {
   const [data, setData] = useState(hojeISO());
   const rec = useRecurso(() => api<Caixa>("GET", `/api/owner/caixa?data=${data}`), data);
   const caixa = rec.dados;
@@ -85,6 +85,65 @@ export function CaixaView() {
           ))}
         </div>
       )}
+      <Fechamento onAbrirMes={props.onAbrirMes} />
+    </div>
+  );
+}
+
+function Fechamento(props: { onAbrirMes?: () => void }) {
+  const [mes, setMes] = useState(hojeISO().slice(0, 7));
+  const [texto, setTexto] = useState("");
+  const [csv, setCsv] = useState("");
+  const [erro, setErro] = useState("");
+  const [travado, setTravado] = useState(false);
+
+  async function abrir() {
+    setErro("");
+    setTravado(false);
+    setTexto("");
+    setCsv("");
+    try {
+      const r = await api<{
+        total: number; comissao: number; csv: string;
+        por_psicologo: Array<{ nome: string; atendimentos: number; receita: number; comissao: number }>;
+      }>("GET", `/api/owner/caixa-periodo?mes=${mes}`);
+      setTexto(`${r.por_psicologo.length} psicólogos · ${formatBRL(r.total)} · comissão ${formatBRL(r.comissao)}`);
+      setCsv(r.csv);
+    } catch (e) {
+      const msg = (e as Error).message;
+      setErro(msg);
+      setTravado(msg.includes("plano pago"));
+    }
+  }
+
+  function baixar() {
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `caixa-${mes}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  return (
+    <div>
+      <h2 class="secao">Fechamento do período</h2>
+      <p class="subtitulo">Comissão por psicólogo e a lista do mês para guardar. Entra no plano pago. O caixa de hoje continua no grátis.</p>
+      <label class="label" htmlFor="cx-mes">Mês</label>
+      <input id="cx-mes" class="field" inputMode="numeric" placeholder="AAAA-MM" value={mes} onInput={(e) => setMes((e.target as HTMLInputElement).value)} />
+      <button type="button" class="btn-secondary" style={{ marginTop: 12 }} onClick={abrir}>Ver o fechamento</button>
+      {erro && !travado && <p style={{ color: "#8B1D1D" }}>{erro}</p>}
+      {travado && (
+        <Card>
+          <p style={{ margin: 0 }}>{erro}</p>
+          {props.onAbrirMes && (
+            <button type="button" class="btn-secondary" style={{ marginTop: 12 }} onClick={props.onAbrirMes}>Ver sessões do mês</button>
+          )}
+        </Card>
+      )}
+      {texto && <p style={{ marginTop: 12 }}>{texto}</p>}
+      {csv && <button type="button" class="btn-primary" style={{ marginTop: 12 }} onClick={baixar}>Baixar lançamentos</button>}
     </div>
   );
 }

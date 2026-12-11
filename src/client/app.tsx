@@ -13,6 +13,8 @@ import { PacotesView } from "./components/pacotes-view";
 import { ProdutosView } from "./components/produtos-view";
 import { CaixaView } from "./components/caixa-view";
 import { LembretesView } from "./components/lembretes-view";
+import { PlanoBanner, PlanoView, type VisaoPlano } from "./components/plano-view";
+import { RelatoriosView } from "./components/relatorios-view";
 import { RetornoView } from "./components/retorno-view";
 import { MessagesView } from "./components/messages-view";
 import { SettingsView } from "./components/settings-view";
@@ -23,6 +25,7 @@ export function App() {
   const [checando, setChecando] = useState(true);
   const [aba, setAba] = useState<ModuloId | "menu">("menu");
   const [nome, setNome] = useState("");
+  const [plano, setPlano] = useState<VisaoPlano | null>(null);
 
   useEffect(() => {
     const token = getToken();
@@ -44,7 +47,10 @@ export function App() {
     api<{ nome: string }>("GET", "/api/public/consultorio")
       .then((d) => setNome(d.nome || ""))
       .catch(() => {});
-  }, [logado]);
+    api<VisaoPlano>("GET", "/api/owner/plano")
+      .then(setPlano)
+      .catch(() => {});
+  }, [logado, aba]);
 
   if (checando) {
     return (
@@ -72,6 +78,8 @@ export function App() {
         </button>
       </header>
 
+      <PlanoBanner visao={plano} onAbrir={() => setAba("mes")} />
+
       {aba !== "menu" && (
         <button type="button" class="btn-ghost" onClick={() => setAba("menu")}>
           Voltar ao menu
@@ -87,9 +95,11 @@ export function App() {
       {aba === "prontuarios" && <ProntuariosView />}
       {aba === "pacotes" && <PacotesView />}
       {aba === "produtos" && <ProdutosView />}
-      {aba === "caixa" && <CaixaView />}
+      {aba === "caixa" && <CaixaView onAbrirMes={() => setAba("mes")} />}
+      {aba === "relatorios" && <RelatoriosView onAbrirMes={() => setAba("mes")} />}
+      {aba === "mes" && <PlanoView />}
       {aba === "lembretes" && <LembretesView />}
-      {aba === "retorno" && <RetornoView />}
+      {aba === "retorno" && <RetornoView onAbrirMes={() => setAba("mes")} />}
       {aba === "mensagens" && <MessagesView />}
       {aba === "ajustes" && <SettingsView />}
     </div>

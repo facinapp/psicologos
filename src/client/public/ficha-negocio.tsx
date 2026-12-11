@@ -8,6 +8,9 @@ interface Consultorio {
   whatsapp: string;
   endereco: string;
   horarios?: Record<string, Dia>;
+  mostrar_marca?: boolean;
+  marca?: string;
+  aceita_novas_sessoes?: boolean;
 }
 
 const DIAS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
@@ -131,6 +134,9 @@ export function FichaNegocio(props: { tenant?: string }) {
       )}
 
       <footer style={{ marginTop: 32, paddingTop: 16, borderTop: "1px solid #D4CEC2", color: "#57534C", fontSize: 14 }}>
+        {consultorio?.mostrar_marca !== false && consultorio?.marca && (
+          <p style={{ margin: "0 0 8px", color: "#12663D", fontWeight: 600 }}>{consultorio.marca}</p>
+        )}
         <p style={{ margin: 0 }}>{nome ? `${nome}. ` : ""}Sessões e horários do consultório.</p>
         <p style={{ margin: "8px 0 0" }}>
           <a href="/privacidade" style={{ color: "#12663D" }}>Política de Privacidade</a>

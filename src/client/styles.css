@@ -218,6 +218,30 @@ textarea.field, .field.area {
 }
 .empty-titulo { margin: 0; font-weight: 600; }
 .empty-texto { margin: 6px 0 0; color: #57534C; }
+.trilha {
+  height: 8px;
+  border-radius: 999px;
+  background: #E7E2D7;
+  overflow: hidden;
+}
+.trilha-fill {
+  height: 100%;
+  border-radius: 999px;
+}
+.banner-plano {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border: none;
+  border-radius: 12px;
+  padding: 14px 16px;
+  margin: 8px 0 12px;
+  font-family: inherit;
+  font-size: 15px;
+  line-height: 1.4;
+  cursor: pointer;
+  min-height: 48px;
+}
 .sr-only {
   position: absolute;
   width: 1px;

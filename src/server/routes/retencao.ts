@@ -8,6 +8,7 @@ import { requireOwner } from "../lib/auth.ts";
 import { getSettings } from "../lib/settings.ts";
 import { listarRetorno } from "../lib/retencao.ts";
 import { retornoMessage, waMeLink } from "../../shared/mensagens.ts";
+import { instante, textoProposta, visaoPlano } from "../lib/plano.ts";
 
 export const retencaoRoutes = new Hono();
 
@@ -22,6 +23,13 @@ function todayISO(): string {
 retencaoRoutes.get("/api/retencao/retorno", async (c) => {
   if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
   const tenant = tenantId(c);
+  const plano = await visaoPlano(tenant, instante(c.env));
+  if (!plano.recursos.retorno) {
+    return c.json({
+      error: "A lista de quem parou de vir entra no plano pago. O prontuário e a agenda continuam abertos.",
+      proposta_texto: textoProposta(),
+    }, 403);
+  }
   const settings = await getSettings(tenant);
   const consultorioNome = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Consultório Piloto";
   const rows = await listarRetorno(tenant, settings.retorno_dias, todayISO());

@@ -242,6 +242,8 @@ test("fase3: opt-out de WhatsApp não gera fila; retorno lista quem sumiu", asyn
     method: "POST", body: JSON.stringify({ agendamento_id: bookingId }),
   });
   assert.equal(gerar.body.total, 0);
+  // A lista de retorno é do plano pago. O teste registra o plano à mão.
+  await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) });
   // Concluir a sessao e ver a lista de retorno.
   // Conclui via API: confirma e conclui com pagamento.
   await req(`/api/owner/agendamentos/${bookingId}/status`, { method: "PATCH", body: JSON.stringify({ status: "confirmado" }) });

@@ -61,6 +61,7 @@ export function Agendar() {
   const [sucesso, setSucesso] = useState<null | {
     identifier: string; lista_espera: boolean; credito_origem: string;
     total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
+    mostrar_marca?: boolean; marca?: string;
   }>(null);
 
   const qs = tenantParam ? `?tenant=${encodeURIComponent(tenantParam)}` : "";
@@ -109,6 +110,7 @@ export function Agendar() {
       const d = await api<{
         identifier: string; lista_espera: boolean; credito_origem: string;
         total: number; sinal_valor: number; pix_payload: string; booking: Agendamento | null;
+        mostrar_marca?: boolean; marca?: string;
       }>("POST", "/api/public/agendamentos", {
         nome, telefone, sessao_id: sessaoId, psicologo_id: psicologoId,
         data: iso, hora, observacoes, termo_aceito: termo,
@@ -174,6 +176,9 @@ export function Agendar() {
         <p style={{ marginTop: 16, textAlign: "center" }}>
           <a href="/" style={{ color: "#12663D" }}>Voltar para a página do consultório</a>
         </p>
+        {sucesso.mostrar_marca !== false && sucesso.marca && (
+          <p style={{ marginTop: 24, textAlign: "center", color: "#12663D", fontWeight: 600 }}>{sucesso.marca}</p>
+        )}
       </div>
     );
   }

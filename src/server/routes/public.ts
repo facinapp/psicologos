@@ -14,6 +14,7 @@ import { getBookingByIdentifier, vagasOcupadas, promoverListaEspera, listBooking
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente } from "../lib/lembretes.ts";
 import { digitsOnly, isValidPhoneBR, isValidDateBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
+import { instante, visaoPlano } from "../lib/plano.ts";
 
 export const publicRoutes = new Hono();
 
@@ -26,12 +27,16 @@ publicRoutes.get("/api/public/consultorio", async (c) => {
   const tenant = tenantId(c);
   const settings = await getSettings(tenant);
   const consultorioNome = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Consultório Piloto";
+  const plano = await visaoPlano(tenant, instante(c.env));
   return c.json({
     tenant,
     nome: settings.nome || consultorioNome,
     whatsapp: settings.whatsapp,
     endereco: settings.endereco,
     horarios: settings.horarios,
+    mostrar_marca: plano.mostrar_marca,
+    marca: plano.mostrar_marca ? plano.marca : "",
+    aceita_novas_sessoes: plano.aceita_novas_sessoes,
     pix: {
       configurado: Boolean(c.env?.FACIN_PIX_CHAVE && c.env?.FACIN_PIX_NOME && c.env?.FACIN_PIX_CIDADE),
     },
@@ -167,15 +172,18 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     },
     (c.env ?? {}) as Record<string, unknown>,
   );
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: result.error }, result.codigo === "plano" ? 403 : 400);
   const settings = await getSettings(tenant);
   const consultorioNome = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Consultório Piloto";
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
   if (apt) await gerarFilaParaAgendamento(tenant, consultorioNome, apt, settings.lembrete_janelas);
   const booking = await getBookingByIdentifier(tenant, result.identifier!);
+  const plano = await visaoPlano(tenant, instante(c.env));
   return c.json({
     ok: true,
     identifier: result.identifier,
+    mostrar_marca: plano.mostrar_marca,
+    marca: plano.mostrar_marca ? plano.marca : "",
     lista_espera: result.listaEspera,
     credito_origem: result.creditoOrigem,
     total: result.total,

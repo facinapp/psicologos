@@ -8,6 +8,8 @@ export const MODULOS = [
   { id: "pacotes", nome: "Pacotes", texto: "Sessões vendidas juntas, com validade." },
   { id: "produtos", nome: "Produtos", texto: "Materiais e livros, com estoque." },
   { id: "caixa", nome: "Caixa", texto: "O que entrou no dia, por forma de pagamento." },
+  { id: "relatorios", nome: "Relatórios", texto: "Sessões e receita por psicólogo e por tipo." },
+  { id: "mes", nome: "Sessões do mês", texto: "O que já foi concluído e o teto do consultório grátis." },
   { id: "lembretes", nome: "Lembretes", texto: "Mensagens prontas para enviar no WhatsApp." },
   { id: "retorno", nome: "Retorno", texto: "Quem faz tempo que não vem." },
   { id: "mensagens", nome: "Mensagens", texto: "Avisos escritos por você, para os pacientes." },

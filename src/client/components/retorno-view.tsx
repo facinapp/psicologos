@@ -16,7 +16,7 @@ interface RetornoItem {
   whatsapp_link: string;
 }
 
-export function RetornoView() {
+export function RetornoView(props: { onAbrirMes?: () => void }) {
   const rec = useRecurso(() => api<{ lista: RetornoItem[] }>("GET", "/api/retencao/retorno"), "retorno");
   const lista = rec.dados?.lista ?? [];
 
@@ -25,7 +25,16 @@ export function RetornoView() {
       <h1 class="titulo">Retorno</h1>
       <p class="subtitulo">Quem completou uma sessão e faz tempo que não volta.</p>
       {rec.carregando && <Skeleton />}
-      {rec.erro && <ErrorState mensagem={rec.erro} onRetry={rec.recarregar} />}
+      {rec.erro && rec.erro.includes("plano pago") && (
+        <Card>
+          <p style={{ margin: 0, fontWeight: 700 }}>Quem parou de vir</p>
+          <p style={{ margin: "8px 0 0", color: "#4A4640" }}>{rec.erro}</p>
+          {props.onAbrirMes && (
+            <button type="button" class="btn-secondary" style={{ marginTop: 12 }} onClick={props.onAbrirMes}>Ver sessões do mês</button>
+          )}
+        </Card>
+      )}
+      {rec.erro && !rec.erro.includes("plano pago") && <ErrorState mensagem={rec.erro} onRetry={rec.recarregar} />}
       {!rec.carregando && !rec.erro && lista.length === 0 && (
         <EmptyState
           titulo="Ninguém nesta lista"

@@ -19,6 +19,7 @@ import {
 } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, cancelarFilaPendente } from "../lib/lembretes.ts";
 import { ensureSeeded } from "../seed.ts";
+import { instante, registrarConclusao } from "../lib/plano.ts";
 
 export const ownerRoutes = new Hono();
 
@@ -156,7 +157,7 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
     },
     (c.env ?? {}) as Record<string, unknown>,
   );
-  if (!result.ok) return c.json({ error: result.error }, 400);
+  if (!result.ok) return c.json({ error: result.error }, result.codigo === "plano" ? 403 : 400);
   const settings = await getSettings(tenant);
   const consultorioNome = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Consultório Piloto";
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
@@ -188,6 +189,7 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
       [forma, comissao, id, tenant],
     );
     await cancelarFilaPendente(tenant, id);
+    await registrarConclusao(tenant, id, instante(c.env));
   } else if (to === "cancelado") {
     await cancelBooking(tenant, id);
     await cancelarFilaPendente(tenant, id);

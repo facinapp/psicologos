@@ -16,6 +16,7 @@ import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts
 import { vagasOcupadas } from "./bookings.ts";
 import { calcularSinal, mesDe } from "./retencao.ts";
 import { buildPixPayload } from "./pix.ts";
+import { instante, podeCriarSessao } from "./plano.ts";
 
 export interface CreateBookingInput {
   tenant: string;
@@ -35,6 +36,7 @@ export interface CreateBookingResult {
   ok: boolean;
   error?: string;
   bookingId?: number;
+  codigo?: "plano";
   identifier?: string;
   pacienteId?: number;
   listaEspera?: boolean;
@@ -107,7 +109,10 @@ export async function createBooking(
   env: Record<string, unknown>,
   now: Date = new Date(),
 ): Promise<CreateBookingResult> {
+  const agora = instante(env, now);
   const tenant = input.tenant;
+  const trava = await podeCriarSessao(tenant, agora);
+  if (!trava.ok) return { ok: false, codigo: "plano", error: trava.error };
   const nome = (input.nome ?? "").trim();
   const telefone = digitsOnly(input.telefone ?? "");
   if (nome.length < 2) return { ok: false, error: "Informe o nome completo." };
@@ -142,14 +147,14 @@ export async function createBooking(
   if (await isFolga(tenant, psicologo.id, input.data)) {
     return { ok: false, error: "O psicologo não atende neste dia." };
   }
-  if (isPastDateTime(input.data, input.hora, now)) {
+  if (isPastDateTime(input.data, input.hora, agora)) {
     return { ok: false, error: "Escolha um horário no futuro." };
   }
   const antecedenciaMs = settings.antecedencia_minima_min * 60 * 1000;
   const [y, m, d] = input.data.split("-").map(Number);
   const [hh, mm] = input.hora.split(":").map(Number);
   const slot = new Date(y, m - 1, d, hh, mm, 0, 0);
-  if (slot.getTime() - now.getTime() < antecedenciaMs) {
+  if (slot.getTime() - agora.getTime() < antecedenciaMs) {
     return { ok: false, error: `Agende com pelo menos ${settings.antecedencia_minima_min} min de antecedência.` };
   }
 
@@ -170,7 +175,7 @@ export async function createBooking(
   const ocupadas = await vagasOcupadas(tenant, sessao.id, psicologo.id, input.data, input.hora);
   const listaEspera = ocupadas >= sessao.capacidade;
 
-  const hojeISO = now.toISOString().slice(0, 10);
+  const hojeISO = agora.toISOString().slice(0, 10);
   const mes = mesDe(input.data);
   let creditoOrigem = "avulso";
   let total = sessao.price;

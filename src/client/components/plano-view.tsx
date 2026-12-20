@@ -5,6 +5,7 @@ import { Aviso } from "./ui/aviso";
 import { Card } from "./ui/card";
 import { ErrorState } from "./ui/error-state";
 import { Skeleton } from "./ui/skeleton";
+import { AssinarThelinkpays, useThelinkpays } from "./assinar-thelinkpays";
 
 export interface VisaoPlano {
   plano: "gratis" | "pago";
@@ -29,6 +30,7 @@ function reais(valor: number): string {
 }
 
 export function PlanoView() {
+  const tlp = useThelinkpays();
   const rec = useRecurso(() => api<VisaoPlano>("GET", "/api/owner/plano"), "plano");
   const [extras, setExtras] = useState<number | null>(null);
   const [confirmar, setConfirmar] = useState<"pago" | "gratis" | "">("");
@@ -95,6 +97,8 @@ export function PlanoView() {
         <p style={{ margin: 0, color: "#181715" }}>{visao.mensagem}</p>
       </div>
 
+      <AssinarThelinkpays estado={tlp} />
+      {!tlp?.ligado && (<>
       <h2 class="secao">Proposta de valor</h2>
       <Card>
         <p style={{ margin: 0, fontWeight: 700 }}>Ainda sem cobrança</p>
@@ -141,7 +145,7 @@ export function PlanoView() {
         </div>
         <button type="button" class="btn-secondary" style={{ marginTop: 12 }} onClick={salvarExtras}>Salvar acessos extras</button>
       </Card>
-
+      </>)}
       {visao.mostrar_marca && (
         <p style={{ margin: "8px 0 0", color: "#57534C", fontSize: 14 }}>
           No grátis, a página pública leva a linha "{visao.marca}". No pago, essa linha sai.

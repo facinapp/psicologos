@@ -7,6 +7,7 @@ import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
 import { TABELAS_DO_TENANT } from "./routes/auth.ts";
 import { PRIVACIDADE_HTML } from "./routes/privacidade.ts";
+import { LIMITE_CONSULTA, LIMITE_PUBLICO } from "./core/limite.ts";
 
 // Proteções antes da venda no thelinkpays: um estranho que se cadastra
 // nunca alcança os dados de outro consultório, e nenhuma rota aberta devolve
@@ -680,8 +681,8 @@ test("A1: o código não é sequencial; consultar, cancelar, remarcar e aceitar 
   assert.equal(certa.body.agendamentos[0].sessao_name, undefined);
   assert.ok(!JSON.stringify(certa.body).includes("Terapia"), "a consulta pública nomeou o tipo de terapia");
 
-  // Mesmo IP: a 11ª consulta em 15 min é barrada, nas quatro rotas juntas.
-  for (let k = 3; k <= 10; k++) {
+  // Mesmo IP: a consulta depois de LIMITE_CONSULTA.max em 15 min é barrada, nas quatro rotas juntas.
+  for (let k = 3; k <= LIMITE_CONSULTA.max; k++) {
     const rota = k % 4;
     const res = rota === 0
       ? await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=SES-${k}&tenant=${loja.tenant}`, undefined, ip)
@@ -695,7 +696,7 @@ test("A1: o código não é sequencial; consultar, cancelar, remarcar e aceitar 
   const barrada = await req("POST", `/api/public/agendamentos/${codigo}/cancelar?tenant=${loja.tenant}`, { telefone }, ip);
   assert.equal(barrada.status, 429);
 
-  // De IPs diferentes, o mesmo telefone também para em 10 (contando as 10 acima).
+  // De IPs diferentes, o mesmo telefone também para no limite (contando as acima).
   const outroIp = await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=${codigo}&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "203.0.113.200" });
   assert.equal(outroIp.status, 429);
   // Outro telefone, outro IP: segue.
@@ -713,9 +714,9 @@ test("B3: agendar pela agenda pública tem limite por IP e consultório; consult
     nome: `Falso ${i}`, telefone: `8190000${String(i).padStart(4, "0")}`, sessao_id: sessao, psicologo_id: psicologo,
     data: proximoDiaUtil(), hora: "14:00", termo_aceito: true,
   }, ip);
-  for (let i = 1; i <= 10; i++) assert.equal((await agendar(loja.tenant, i)).status, 201, `agendamento ${i}`);
-  assert.equal((await agendar(loja.tenant, 11)).status, 429);
-  assert.equal((sqlite.prepare("SELECT COUNT(*) as n FROM pacientes WHERE tenant_id = ?").get(loja.tenant) as { n: number }).n, 10);
+  for (let i = 1; i <= LIMITE_PUBLICO.max; i++) assert.equal((await agendar(loja.tenant, i)).status, 201, `agendamento ${i}`);
+  assert.equal((await agendar(loja.tenant, LIMITE_PUBLICO.max + 1)).status, 429);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) as n FROM pacientes WHERE tenant_id = ?").get(loja.tenant) as { n: number }).n, LIMITE_PUBLICO.max);
   // O limite é por consultório: o mesmo IP agenda no vizinho (outro IP agenda na loja).
   const viz = await primeiros(req, outra.tenant);
   const noVizinho = await req("POST", `/api/public/agendamentos?tenant=${outra.tenant}`, {

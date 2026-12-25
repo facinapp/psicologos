@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono, usarBanco, agendamentoPorCodigo } from "./test-helpers.ts";
 
 function isoOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -15,11 +16,13 @@ function nextWorkday(): string {
 }
 
 function setup() {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
+  usarBanco(sqlite);
   const app = createApp();
   const env = { DB: db as never };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
-    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } }, env);
+    const comToken = await comoDono(sqlite, path, { "content-type": "application/json", ...(headers ?? {}) });
+    const res = await app.request(path, { ...init, headers: comToken }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
@@ -64,8 +67,8 @@ test("prontuario: evolução exige anotação; ligada ao agendamento traz psicó
     }),
   });
   assert.equal(booked.res.status, 201);
-  const pacienteId = booked.body.booking.paciente_id as number;
-  const bookingId = booked.body.booking.id as number;
+  const pacienteId = agendamentoPorCodigo(booked.body.identifier).paciente_id as number;
+  const bookingId = agendamentoPorCodigo(booked.body.identifier).id as number;
   const criada = await req(`/api/owner/pacientes/${pacienteId}/evolucoes`, {
     method: "POST",
     body: JSON.stringify({ agendamento_id: bookingId, data: "2026-12-07", anotacao: "Primeira sessão. Boa aliança terapêutica." }),

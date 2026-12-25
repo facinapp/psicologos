@@ -2,15 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono, usarBanco, agendamentoPorCodigo, planoPagoNoBanco } from "./test-helpers.ts";
 import { mesEmSaoPaulo, registrarConclusao } from "./lib/plano.ts";
 import { PLG } from "./lib/plg-config.ts";
 
 function setup(envExtra: Record<string, unknown> = {}) {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
+  usarBanco(sqlite);
   const app = createApp();
   const env: Record<string, unknown> = { DB: db as never, ...envExtra };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
-    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } }, env);
+    const comToken = await comoDono(sqlite, path, { "content-type": "application/json", ...(headers ?? {}) });
+    const res = await app.request(path, { ...init, headers: comToken }, env);
     const texto = await res.text();
     const body = texto ? JSON.parse(texto) as Record<string, any> : {};
     return { res, body };
@@ -41,6 +44,10 @@ function proximosHorarios(agora: Date, n: number): Array<{ data: string; hora: s
   return out;
 }
 
+// Cada sessão do teste vem de um IP diferente: a agenda pública aceita 10
+// agendamentos por hora por IP, e aqui o teste enche o mês de um consultório.
+let ipDoTeste = 0;
+
 async function concluirUma(
   req: Awaited<ReturnType<typeof setup>>["req"],
   slot: { data: string; hora: string },
@@ -54,9 +61,9 @@ async function concluirUma(
       nome: "Paciente do Mês", telefone, sessao_id: ids.sessao_id, psicologo_id: ids.psicologo_id,
       data: slot.data, hora: slot.hora, termo_aceito: true,
     }),
-  }, headers);
+  }, { ...headers, "cf-connecting-ip": `198.18.${Math.floor(++ipDoTeste / 250)}.${ipDoTeste % 250}` });
   assert.equal(criada.res.status, 201, JSON.stringify(criada.body));
-  const id = criada.body.booking.id as number;
+  const id = agendamentoPorCodigo(criada.body.identifier).id as number;
   const conf = await req(`/api/owner/agendamentos/${id}/status`, {
     method: "PATCH", body: JSON.stringify({ status: "confirmado" }),
   }, headers);
@@ -88,7 +95,7 @@ test("plg: contador sobe só na conclusão e uma vez por sessão; criar não con
   const antes = await req("/api/owner/plano");
   assert.equal(antes.body.uso, 0);
   assert.equal(antes.body.mes, "2026-06");
-  const id = criada.body.booking.id as number;
+  const id = agendamentoPorCodigo(criada.body.identifier).id as number;
   await req(`/api/owner/agendamentos/${id}/status`, {
     method: "PATCH", body: JSON.stringify({ status: "confirmado" }),
   });
@@ -143,7 +150,7 @@ test("plg: teto abre carência sem bloquear; depois da carência só sessão nov
     }),
   });
   assert.equal(durante.res.status, 201);
-  const idGuardada = durante.body.booking.id as number;
+  const idGuardada = agendamentoPorCodigo(durante.body.identifier).id as number;
   await req(`/api/owner/agendamentos/${idGuardada}/status`, {
     method: "PATCH", body: JSON.stringify({ status: "confirmado" }),
   });
@@ -189,10 +196,8 @@ test("plg: plano pago não bloqueia e tira a marca; o grátis mostra a marca", a
   assert.equal(marcaGratis.body.marca, PLG.marca);
 
   const slots = proximosHorarios(new Date(inicio), PLG.tetoSessoesGratis + 1);
-  await req("/api/owner/plano", {
-    method: "POST",
-    body: JSON.stringify({ plano: "pago", usuarios_extras: 1 }),
-  });
+  // O pago vem do thelinkpays: o teste grava como ele grava.
+  planoPagoNoBanco("default");
   for (let i = 0; i < PLG.tetoSessoesGratis; i++) {
     await concluirUma(req, slots[i], "(81) 99999-0107");
   }
@@ -241,7 +246,7 @@ test("plg: tenant A não altera o uso nem a marca do tenant B", async () => {
   const idsA = { sessao_id: sessoesA.body.sessoes[0].id as number, psicologo_id: psiA.body.psicologos[0].id as number };
   const slot = proximosHorarios(new Date("2026-09-08T15:00:00.000Z"), 1)[0];
   await concluirUma(req, slot, "(81) 99999-0201", headerA, idsA);
-  await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) }, headerA);
+  planoPagoNoBanco(tenantA);
   const usoA = await req("/api/owner/plano", undefined, headerA);
   const usoB = await req("/api/owner/plano", undefined, headerB);
   assert.equal(usoA.body.uso, 1);

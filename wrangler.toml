@@ -8,22 +8,19 @@ binding = "DB"
 database_name = "db-psicologos"
 database_id = "3f3b13d7-6aca-4f9d-a03d-0e42911214e1"
 
-# Staging (workers.dev) — piloto, sem dado real. As vars que precisam de
-# valor real do Tales (FACIN_PIX_CHAVE, FACIN_WHATSAPP, FACIN_OWNER_PIN,
-# FACIN_JWT_SECRET) ficam AUSENTES de propósito: sem elas o código opera em
-# modo piloto e Pix/WhatsApp simplesmente não aparecem.
+# Staging (workers.dev) — piloto, sem dado real. FACIN_PIX_* e
+# FACIN_SHOP_NAME só valem para o tenant piloto `default`; cada consultório
+# cadastra o próprio Pix em Ajustes. Não existe mais PIN nem segredo global
+# (FACIN_OWNER_PIN/FACIN_JWT_SECRET) nem Cloudflare Access: o painel exige o
+# token do dono do próprio consultório.
+# Segredos (wrangler secret put): THELINKPAYS_SECRET e GOOGLE_CLIENT_ID
+# (opcional, liga o login com Google).
 [vars]
 # Plano pago vendido no thelinkpays. A chave (THELINKPAYS_SECRET) é segredo
 # do Worker, nunca aqui.
 THELINKPAYS_URL = "https://thelinkpays.com"
 FACIN_TENANT_ID = "default"
 FACIN_SHOP_NAME = "Consultório Piloto"
-# Cloudflare Access (Zero Trust) — aplicação "psicologos.facin.app" A CRIAR
-# pelo navegador DEPOIS do deploy do staging (time facin, destinos
-# /api/owner/* + /painel*, Google + One-time PIN, política só
-# usefacin@gmail.com). AUD real entra aqui quando a aplicação existir.
-CF_ACCESS_TEAM_DOMAIN = "facin.cloudflareaccess.com"
-CF_ACCESS_AUD = "eae9989a32aa300f4c5dc751d8d5333709d1c72775a23c75e2879bff92ede11c"
 
 # Serve o SPA (dist/) — /agendar cai no index.html via SPA fallback;
 # /api/* e /privacidade vão para o Worker primeiro.

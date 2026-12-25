@@ -2,26 +2,23 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
-
-const ACCESS = {
-  CF_ACCESS_TEAM_DOMAIN: "facin.cloudflareaccess.com",
-  CF_ACCESS_AUD: "aud-real-do-consultorio-psicologos-0123456789abcdef",
-};
+import { comoDono } from "./test-helpers.ts";
 
 function setup(envExtra: Record<string, unknown> = {}) {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
   const app = createApp();
   const env = { DB: db as never, ...envExtra };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
-    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } }, env);
+    const comToken = await comoDono(sqlite, path, { "content-type": "application/json", ...(headers ?? {}) });
+    const res = await app.request(path, { ...init, headers: comToken }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
   return { req };
 }
 
-test("guarda: com Access configurado, token de conta abre rota de dono sem header do Access", async () => {
-  const { req } = setup(ACCESS);
+test("guarda: token da conta abre a rota do dono só no próprio tenant; PIN só com a conta logada", async () => {
+  const { req } = setup();
   const cad = await req("/api/auth/cadastro", {
     method: "POST",
     body: JSON.stringify({ email: "dona@acolher.com", senha: "senha123", nome_psicologos: "Consultório Acolher" }),
@@ -38,7 +35,7 @@ test("guarda: com Access configurado, token de conta abre rota de dono sem heade
   assert.equal(me.res.status, 200);
   assert.equal(me.body.tenant, tenant);
 
-  const semToken = await req("/api/owner/resumo", undefined, { "x-facin-tenant": tenant });
+  const semToken = await req("/api/owner/resumo", undefined, { "x-facin-tenant": tenant, authorization: "" });
   assert.equal(semToken.res.status, 401);
 
   const outroCad = await req("/api/auth/cadastro", {
@@ -52,14 +49,20 @@ test("guarda: com Access configurado, token de conta abre rota de dono sem heade
   });
   assert.ok(cruzado.res.status === 401 || cruzado.res.status === 403);
 
+  // Sem a conta logada, ninguém cria o PIN de um consultório cadastrado.
+  const pinSemConta = await req("/api/owner/setup", {
+    method: "POST",
+    body: JSON.stringify({ pin: "246802" }),
+  }, { "x-facin-tenant": tenant });
+  assert.equal(pinSemConta.res.status, 404);
   const pinCriado = await req("/api/owner/setup", {
     method: "POST",
-    body: JSON.stringify({ pin: "2468" }),
-  }, { "x-facin-tenant": tenant });
+    body: JSON.stringify({ pin: "246802" }),
+  }, dono);
   assert.equal(pinCriado.res.status, 200);
   const pin = await req("/api/owner/login", {
     method: "POST",
-    body: JSON.stringify({ pin: "2468" }),
+    body: JSON.stringify({ pin: "246802" }),
   }, { "x-facin-tenant": tenant });
   assert.equal(pin.res.status, 200);
   const comPin = await req("/api/owner/me", undefined, {

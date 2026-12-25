@@ -149,7 +149,7 @@ export function Agendar() {
           <p style={{ margin: "8px 0 0", color: "#4A4640" }}>
             {sucesso.credito_origem === "pacote" && "Pago com o seu pacote de sessões."}
             {sucesso.credito_origem === "assinatura" && "Pago com a sua assinatura."}
-            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)}. Pague no consultório.`}
+            {sucesso.credito_origem === "avulso" && `Total: ${formatBRL(sucesso.total)}. Pague no consultório. Tem pacote ou assinatura? O consultório desconta.`}
           </p>
         </div>
         {sucesso.pix_payload && (

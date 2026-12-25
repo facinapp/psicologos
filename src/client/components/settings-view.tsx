@@ -1,6 +1,6 @@
-/** Ajustes do consultório: nome, horários, antecedência, lembretes, sinal e assinatura. */
+/** Ajustes do consultório: nome, horários, antecedência, lembretes, sinal, assinatura e PIN de acesso. */
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { api, getTenant, setToken } from "../api";
 import { Aviso } from "./ui/aviso";
 import { ErrorState } from "./ui/error-state";
 import { Skeleton } from "./ui/skeleton";
@@ -26,6 +26,9 @@ interface Settings {
   assinatura_preco: number;
   assinatura_sessoes_mes: number;
   assinatura_ativo: boolean;
+  pix_chave: string;
+  pix_nome: string;
+  pix_cidade: string;
   dias_semana: string[];
 }
 
@@ -205,6 +208,31 @@ export function SettingsView() {
         </div>
       )}
 
+      <h3 style={{ fontSize: 18, margin: "24px 0 12px" }}>Pix do consultório</h3>
+      <p style={{ margin: "0 0 12px", color: "#57534C", fontSize: 14 }}>O sinal cai nesta chave. Sem chave, a agenda não mostra Pix.</p>
+      <label class="label" htmlFor="cfg-pix-chave">Chave Pix (CPF/CNPJ só números, celular com +55, e-mail ou chave aleatória)</label>
+      <input
+        id="cfg-pix-chave" class="field" autoComplete="off" maxLength={77}
+        value={settings.pix_chave ?? ""}
+        onInput={(e) => setSettings({ ...settings, pix_chave: (e.target as HTMLInputElement).value })}
+      />
+      <div style={{ marginTop: 12 }}>
+        <label class="label" htmlFor="cfg-pix-nome">Nome de quem recebe</label>
+        <input
+          id="cfg-pix-nome" class="field" maxLength={25}
+          value={settings.pix_nome ?? ""}
+          onInput={(e) => setSettings({ ...settings, pix_nome: (e.target as HTMLInputElement).value })}
+        />
+      </div>
+      <div style={{ marginTop: 12 }}>
+        <label class="label" htmlFor="cfg-pix-cidade">Cidade</label>
+        <input
+          id="cfg-pix-cidade" class="field" maxLength={15}
+          value={settings.pix_cidade ?? ""}
+          onInput={(e) => setSettings({ ...settings, pix_cidade: (e.target as HTMLInputElement).value })}
+        />
+      </div>
+
       <h3 style={{ fontSize: 18, margin: "24px 0 12px" }}>Assinatura do consultório</h3>
       <label style={{ display: "flex", alignItems: "center", gap: 8, cursor: "pointer", marginBottom: 12 }}>
         <input
@@ -242,6 +270,59 @@ export function SettingsView() {
 
       <button class="btn-primary" style={{ marginTop: 24 }} disabled={carregando} onClick={salvar}>
         {carregando ? "Salvando..." : "Salvar ajustes"}
+      </button>
+
+      <TrocarPin />
+    </div>
+  );
+}
+
+/**
+ * PIN de acesso ao painel: 6 a 8 dígitos. Trocar pede o PIN atual ou a
+ * senha da conta; depois da troca, todo aparelho logado entra de novo.
+ */
+function TrocarPin() {
+  const [pinNovo, setPinNovo] = useState("");
+  const [prova, setProva] = useState("");
+  const [erro, setErro] = useState("");
+  const [ok, setOk] = useState("");
+  const [enviando, setEnviando] = useState(false);
+
+  async function trocar() {
+    setErro("");
+    setOk("");
+    setEnviando(true);
+    try {
+      // Só dígitos: é o PIN atual; senão, a senha da conta.
+      const corpo = /^\d{4,8}$/.test(prova) ? { pin_novo: pinNovo, pin_atual: prova } : { pin_novo: pinNovo, senha: prova };
+      const r = await api<{ token: string; tenant: string }>("POST", "/api/owner/pin", corpo);
+      setToken(r.token, r.tenant || getTenant() || undefined);
+      setPinNovo("");
+      setProva("");
+      setOk("PIN trocado. Os outros aparelhos precisam entrar de novo.");
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  return (
+    <div>
+      <h2 class="secao">PIN de acesso</h2>
+      <p class="subtitulo">De 6 a 8 números. Quem ainda usa PIN de 4 números deve trocar aqui.</p>
+      <Aviso tipo="erro" texto={erro} />
+      <Aviso tipo="ok" texto={ok} />
+      <label class="label" htmlFor="cfg-pin-novo">PIN novo</label>
+      <input id="cfg-pin-novo" class="field" type="password" inputMode="numeric" autoComplete="new-password" maxLength={8}
+        value={pinNovo} onInput={(e) => setPinNovo((e.target as HTMLInputElement).value.replace(/\D/g, ""))} />
+      <div style={{ marginTop: 12 }}>
+        <label class="label" htmlFor="cfg-pin-prova">PIN atual ou senha da conta</label>
+        <input id="cfg-pin-prova" class="field" type="password" autoComplete="current-password"
+          value={prova} onInput={(e) => setProva((e.target as HTMLInputElement).value)} />
+      </div>
+      <button class="btn-secondary" style={{ marginTop: 12 }} disabled={enviando || pinNovo.length < 6} onClick={trocar}>
+        {enviando ? "Trocando..." : "Trocar PIN"}
       </button>
     </div>
   );

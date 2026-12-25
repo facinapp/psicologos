@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { api, type Agendamento, type Psicólogo, type Sessão } from "../api";
+import { getTenant, api, type Agendamento, type Psicólogo, type Sessão } from "../api";
 import { formatBRL } from "../../shared/format";
 import { useRecurso } from "../lib/use-recurso";
 import { hojeISO, statusSessao } from "../lib/status";
@@ -45,6 +45,19 @@ export function AgendaView() {
       });
       setNova({ nome: "", telefone: "", sessao_id: 0, psicologo_id: 0, hora: "08:00" });
       setModo("lista");
+      await rec.recarregar();
+    } catch (e) {
+      setAviso((e as Error).message);
+    }
+  }
+
+  // A agenda pública nunca gasta pacote ou assinatura sozinha: o consultório aplica aqui.
+  async function usarCredito(id: number) {
+    setAviso("");
+    try {
+      await api("POST", `/api/owner/agendamentos/${id}/usar-credito`, {});
+      setModo("lista");
+      setAtual(null);
       await rec.recarregar();
     } catch (e) {
       setAviso((e as Error).message);
@@ -164,6 +177,11 @@ export function AgendaView() {
             {formatDateInput(atual.scheduled_date)} · {atual.start_time} às {atual.end_time} · {formatBRL(atual.total)}
           </p>
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>Código {atual.identifier}</p>
+          {atual.termo_aceito !== 1 && (
+            <p style={{ margin: "4px 0 0", color: "#78440A", fontSize: 14 }}>
+              Termo pendente: mande ao paciente, no WhatsApp dele, o link {window.location.origin}/termo?codigo={encodeURIComponent(atual.identifier)}&chave={atual.termo_chave ?? ""}{getTenant() ? `&tenant=${getTenant()}` : ""}
+            </p>
+          )}
           {atual.paciente_phone && <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{atual.paciente_phone}</p>}
           <Aviso tipo="erro" texto={aviso} />
           <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>
@@ -180,6 +198,9 @@ export function AgendaView() {
                 </select>
                 <button type="button" class="btn-primary" onClick={() => mudarStatus(atual.id, "concluido")}>Concluir sessão</button>
               </>
+            )}
+            {(atual.status === "agendado" || atual.status === "confirmado") && atual.credito_origem === "avulso" && (
+              <button type="button" class="btn-secondary" onClick={() => usarCredito(atual.id)}>Usar crédito do pacote ou da assinatura</button>
             )}
             {(atual.status === "agendado" || atual.status === "confirmado" || atual.status === "lista_espera") && (
               <button type="button" class="btn-secondary" onClick={() => mudarStatus(atual.id, "cancelado")}>Cancelar sessão</button>

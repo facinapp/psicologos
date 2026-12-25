@@ -154,11 +154,22 @@ export async function fechamentoDoPeriodo(tenant: string, mes: string): Promise<
   };
 }
 
+/**
+ * Célula de CSV segura: aspas dobradas ("") e, quando o texto começa com
+ * = + - @ tab ou CR, um apóstrofo na frente. O nome do paciente vem da
+ * agenda pública: `=HYPERLINK(...)` viraria fórmula no Excel/Sheets do dono.
+ */
+export function celulaCsv(campo: unknown): string {
+  let texto = String(campo ?? "");
+  if (typeof campo !== "number" && /^[=+\-@\t\r]/.test(texto)) texto = `'${texto}`;
+  return `"${texto.replace(/"/g, '""')}"`;
+}
+
 export function fechamentoCsv(linhas: Lancamento[]): string {
   const cabecalho = "data,hora,codigo,paciente,sessao,psicologo,pagamento,valor,comissao";
   const corpo = linhas.map((item) =>
     [item.scheduled_date, item.start_time, item.identifier, item.paciente_name, item.sessao_name, item.psicologo_name, item.forma_pagamento, item.total, item.comissao_valor]
-      .map((campo) => `"${String(campo ?? "").replace(/"/g, "''")}"`)
+      .map(celulaCsv)
       .join(","),
   );
   return [cabecalho, ...corpo].join("\n");

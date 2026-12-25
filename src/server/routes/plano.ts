@@ -1,10 +1,10 @@
 /**
- * Plano do consultório: uso do mês, registro manual e leituras do pago.
- * Sem cobrança, sem gateway e sem webhook.
+ * Plano do consultório: uso do mês e leituras do pago. O plano pago só vem
+ * da assinatura no thelinkpays (routes/thelinkpays.ts bloqueia o POST do dono).
  */
 import { Hono } from "hono";
 import { tenantId } from "../lib/tenancy.ts";
-import { instante, salvarPlanoManual, visaoPlano, type PlanoNome } from "../lib/plano.ts";
+import { instante, visaoPlano } from "../lib/plano.ts";
 import { textoProposta } from "../lib/plano.ts";
 import { fechamentoCsv, fechamentoDoPeriodo, relatorioDoMes } from "../lib/relatorio.ts";
 
@@ -26,17 +26,6 @@ planoRoutes.get("/api/owner/plano", async (c) => {
   const tenant = tenantId(c);
   const visao = await visaoPlano(tenant, instante(c.env));
   return c.json({ ...visao, proposta_texto: textoProposta() });
-});
-
-planoRoutes.post("/api/owner/plano", async (c) => {
-  const tenant = tenantId(c);
-  const body = await c.req.json().catch(() => null) as { plano?: string; usuarios_extras?: number } | null;
-  const plano = body?.plano === "pago" ? "pago" : body?.plano === "gratis" ? "gratis" : "";
-  if (!plano) return c.json({ error: "Informe o plano: grátis ou pago. O registro é manual e não cobra." }, 400);
-  const extras = Number(body?.usuarios_extras ?? 0);
-  if (!Number.isFinite(extras) || extras < 0) return c.json({ error: "Quantidade de psicólogos extras inválida." }, 400);
-  const visao = await salvarPlanoManual(tenant, plano as PlanoNome, extras, instante(c.env));
-  return c.json({ ok: true, ...visao, proposta_texto: textoProposta() });
 });
 
 planoRoutes.get("/api/owner/relatorios", async (c) => {

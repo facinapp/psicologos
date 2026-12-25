@@ -9,7 +9,7 @@
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
+import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, criarPinDaConta, trocarPin, pedidoDoSuporte } from "../lib/auth.ts";
 import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking, usarCredito } from "../lib/create-booking.ts";
@@ -36,8 +36,11 @@ async function guard(c: Parameters<typeof requireOwner>[0]) {
 
 /* ---------- PIN do dono ---------- */
 
-// Sem token, o setup só cria o primeiro PIN do piloto (`default`) numa
-// instalação nova. Um consultório cadastrado só cria o PIN já logado na conta.
+// Com o token do dono, cria o PIN de quem entrou pela conta e ainda não tem
+// PIN (havendo PIN, a troca é em /api/owner/pin). Sem token, só o suporte
+// (header x-facin-suporte com FACIN_SUPORTE_TOKEN) cria o primeiro PIN do
+// piloto (`default`) numa instalação nova; sem o segredo, 404 e nada diz se
+// o consultório tem PIN.
 ownerRoutes.post("/api/owner/setup", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
@@ -47,15 +50,28 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
     if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
     return c.json({ ok: true });
   }
-  if (await ownerHasPin(c, tenant)) {
-    return c.json({ error: "PIN já criado para este consultório — entre com o PIN." }, 409);
-  }
-  const result = await setupOwnerPin(c, tenant, pin);
-  if (!result.ok) {
-    if (result.status === 409) return c.json({ error: "Entre com a conta do consultório para criar o PIN." }, 401);
-    return c.json({ error: result.error }, result.status ?? 400);
-  }
+  if (!pedidoDoSuporte(c as never)) return c.json({ error: "Não encontrado." }, 404);
+  const result = await setupOwnerPin(c as never, tenant, pin);
+  if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
   return c.json({ ok: true });
+});
+
+// Troca (ou cria) o PIN do dono logado. Havendo PIN, pede o PIN atual ou a
+// senha da conta; troca o segredo do consultório (todo token anterior cai)
+// e devolve um token novo. Conta como tentativa de PIN no limite.
+ownerRoutes.post("/api/owner/pin", async (c) => {
+  if (!(await requireOwner(c as never))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const body = await c.req.json().catch(() => null) as { pin_novo?: string; pin_atual?: string; senha?: string } | null;
+  const chaveConta = `pin:${tenant}`;
+  const espera = await tentar([[chaveConta, LIMITE_CONTA], [`ip:${ipDoPedido(c)}`, LIMITE_IP]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
+  const result = await trocarPin(tenant, String(body?.pin_novo ?? ""), {
+    pinAtual: String(body?.pin_atual ?? ""), senha: String(body?.senha ?? ""),
+  });
+  if (!result.ok) return c.json({ error: result.error }, result.status);
+  await limparTentativas(chaveConta);
+  return c.json({ ok: true, token: result.token, tenant });
 });
 
 ownerRoutes.post("/api/owner/login", async (c) => {

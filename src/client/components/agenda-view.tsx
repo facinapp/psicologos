@@ -179,7 +179,7 @@ export function AgendaView() {
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>Código {atual.identifier}</p>
           {atual.termo_aceito !== 1 && (
             <p style={{ margin: "4px 0 0", color: "#78440A", fontSize: 14 }}>
-              Termo pendente: o paciente aceita em {window.location.origin}/termo?codigo={atual.identifier}{getTenant() ? `&tenant=${getTenant()}` : ""}
+              Termo pendente: mande ao paciente, no WhatsApp dele, o link {window.location.origin}/termo?codigo={encodeURIComponent(atual.identifier)}&chave={atual.termo_chave ?? ""}{getTenant() ? `&tenant=${getTenant()}` : ""}
             </p>
           )}
           {atual.paciente_phone && <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{atual.paciente_phone}</p>}

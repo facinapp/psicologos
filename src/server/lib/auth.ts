@@ -15,7 +15,7 @@
  * este tenant no claim.
  */
 import { get, run } from "../db.ts";
-import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, generateJwtSecret } from "../core/cripto.ts";
+import { signOwnerToken, verifyOwnerToken, hashPin, verifyPin, hashLegado, isValidPin, isValidPinNovo, generateJwtSecret } from "../core/cripto.ts";
 import { tenantId, DEFAULT_TENANT } from "./tenancy.ts";
 
 export interface OwnerClaims {
@@ -23,17 +23,14 @@ export interface OwnerClaims {
   iss?: string;
 }
 
-export { isValidPin };
-
 /**
- * PIN NOVO: de 6 a 8 dígitos. O PIN é login completo do painel (prontuário
- * incluso) só com o endereço público; com 4 dígitos, 10 mil tentativas
- * cabem em poucas semanas mesmo com o limite. PIN antigo de 4 ou 5 dígitos
- * continua entrando (`isValidPin` no login).
+ * `isValidPinNovo` (núcleo): PIN NOVO de 6 a 8 dígitos, em toda rota que cria
+ * ou troca PIN. O PIN é login completo do painel (prontuário incluso) só com
+ * o endereço público; com 4 dígitos, 10 mil tentativas cabem em poucas
+ * semanas mesmo com o limite. PIN antigo de 4 ou 5 dígitos continua entrando
+ * (`isValidPin` no login) até o dono trocar em Ajustes.
  */
-export function isValidPinNovo(pin: string): boolean {
-  return isValidPin(pin) && /^\d{6,8}$/.test(pin);
-}
+export { isValidPin, isValidPinNovo };
 
 interface OwnerAuthRow {
   pin_hash: string;
@@ -55,11 +52,38 @@ export async function ownerHasPin(_c: unknown, tenant: string): Promise<boolean>
   return row !== null && row.pin_hash !== "";
 }
 
+/** Compara dois textos sem atalho por posição (segredo do suporte). */
+export function iguaisEmTempoConstante(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
+
+/** Tamanho mínimo do FACIN_SUPORTE_TOKEN: curto demais, a rota do suporte não existe. */
+export const SUPORTE_TOKEN_MIN = 24;
+
+/**
+ * O pedido traz o segredo do suporte (`x-facin-suporte: <FACIN_SUPORTE_TOKEN>`)?
+ * Sem o segredo configurado no Worker (ou curto demais), nunca.
+ */
+export function pedidoDoSuporte(
+  c: { env?: Record<string, unknown>; req?: { header?: (name: string) => string | undefined } },
+): boolean {
+  const segredo = String(c.env?.FACIN_SUPORTE_TOKEN ?? "");
+  if (segredo.length < SUPORTE_TOKEN_MIN) return false;
+  const enviado = String(c.req?.header?.("x-facin-suporte") ?? "");
+  return !!enviado && iguaisEmTempoConstante(enviado, segredo);
+}
+
 /**
  * Primeiro PIN do tenant piloto (`default`), só numa instalação nova, quando
- * ainda não existe nenhuma linha em `owner_auth`. Consultórios de verdade nascem no
- * cadastro já com a linha criada, então nunca passam por aqui, e ninguém
- * "reserva" ou toma um consultório criando um PIN para ele.
+ * ainda não existe nenhuma linha em `owner_auth`, e só pelo suporte (header
+ * `x-facin-suporte`): num banco novo, sem isso, o primeiro anônimo criaria o
+ * PIN do piloto. Consultórios de verdade nascem no cadastro já com a linha
+ * criada, então nunca passam por aqui, e ninguém "reserva" ou toma um
+ * consultório criando um PIN para ele.
  */
 export async function podeCriarPrimeiroPin(tenant: string): Promise<boolean> {
   if (tenant !== DEFAULT_TENANT) return false;
@@ -68,15 +92,16 @@ export async function podeCriarPrimeiroPin(tenant: string): Promise<boolean> {
 }
 
 /**
- * Cria o PIN do dono do piloto. `status` 404 quando o tenant não pode criar
- * PIN por aqui, 409 quando já existe acesso, 400 quando o PIN é inválido.
+ * Cria o PIN do dono do piloto, pelo suporte. `status` 404 sem o segredo do
+ * suporte ou quando o tenant não pode criar PIN por aqui, 409 quando já existe acesso, 400 quando o PIN é inválido.
  * Nunca sobrescreve uma linha existente de `owner_auth`.
  */
 export async function setupOwnerPin(
-  _c: unknown,
+  c: Parameters<typeof pedidoDoSuporte>[0],
   tenant: string,
   pin: string,
 ): Promise<{ ok: boolean; status?: 400 | 404 | 409; error?: string }> {
+  if (!pedidoDoSuporte(c)) return { ok: false, status: 404, error: "Não encontrado." };
   if (await getOwnerAuth(tenant)) return { ok: false, status: 409, error: "O acesso deste consultório já está criado — entre com o PIN ou com a conta." };
   if (!(await podeCriarPrimeiroPin(tenant))) {
     return { ok: false, status: 404, error: "Consultório não encontrado. Para criar o seu, faça o cadastro com e-mail e senha." };
@@ -142,8 +167,8 @@ export async function requireOwnerStrict(
 
 /**
  * PIN de um consultório que entrou pela conta (e-mail/Google): só com o token do
- * dono, e só quando ainda não há PIN. Trocar um PIN existente fica com o
- * suporte.
+ * dono, e só quando ainda não há PIN. Trocar um PIN existente é com
+ * `trocarPin` (pede o PIN atual ou a senha da conta).
  */
 export async function criarPinDaConta(
   tenant: string,
@@ -155,6 +180,59 @@ export async function criarPinDaConta(
     [await hashPin(pin), tenant],
   );
   if (!res.changes) return { ok: false, status: 409, error: "PIN já criado para este consultório." };
+  return { ok: true };
+}
+
+/**
+ * Troca (ou cria) o PIN do dono já logado. Havendo PIN, pede o PIN atual ou
+ * a senha da conta do consultório: um token roubado sozinho não troca o PIN
+ * nem tira o dono. Troca também o `jwt_secret`: todo token anterior deixa de
+ * valer, e a resposta traz um token novo.
+ */
+export async function trocarPin(
+  tenant: string,
+  pinNovo: string,
+  prova: { pinAtual?: string; senha?: string },
+): Promise<{ ok: true; token: string } | { ok: false; status: 400 | 401 | 404; error: string }> {
+  if (!isValidPinNovo(pinNovo)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
+  const row = await getOwnerAuth(tenant);
+  if (!row) return { ok: false, status: 404, error: "Consultório não encontrado." };
+  if (row.pin_hash) {
+    const pinAtual = String(prova.pinAtual ?? "");
+    const senha = String(prova.senha ?? "");
+    let confere = false;
+    if (pinAtual && isValidPin(pinAtual)) confere = await verifyPin(pinAtual, row.pin_hash);
+    if (!confere && senha) {
+      const conta = await get<{ senha_hash: string }>(
+        "SELECT senha_hash FROM tenant_contas WHERE tenant_id = ? AND senha_hash <> '' LIMIT 1", [tenant],
+      );
+      confere = !!conta && (await verifyPin(senha, conta.senha_hash));
+    }
+    if (!confere) return { ok: false, status: 401, error: "Confirme com o PIN atual ou com a senha da conta." };
+  }
+  const segredo = generateJwtSecret();
+  await run(
+    "UPDATE owner_auth SET pin_hash = ?, jwt_secret = ?, updated_at = datetime('now') WHERE tenant_id = ?",
+    [await hashPin(pinNovo), segredo, tenant],
+  );
+  return { ok: true, token: await signOwnerToken(segredo, tenant, 24 * 60 * 60) };
+}
+
+/**
+ * O suporte cria ou troca o PIN de um consultório (o piloto `default`, ou
+ * quem ficou sem entrar). Troca também o `jwt_secret`. Só pela rota
+ * /api/suporte/acesso, com FACIN_SUPORTE_TOKEN.
+ */
+export async function definirAcessoPeloSuporte(
+  tenant: string,
+  pin: string,
+): Promise<{ ok: boolean; status?: 400; error?: string }> {
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
+  await run(
+    `INSERT INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)
+     ON CONFLICT(tenant_id) DO UPDATE SET pin_hash = excluded.pin_hash, jwt_secret = excluded.jwt_secret, updated_at = datetime('now')`,
+    [tenant, await hashPin(pin), generateJwtSecret()],
+  );
   return { ok: true };
 }
 

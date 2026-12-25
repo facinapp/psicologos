@@ -142,6 +142,8 @@ export interface Agendamento {
   origem: string;
   observacoes: string;
   termo_aceito: number;
+  /** Segredo do link do termo (só o painel vê). */
+  termo_chave?: string;
   total: number;
   forma_pagamento: string;
   comissao_valor: number;

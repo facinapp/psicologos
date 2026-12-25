@@ -17,7 +17,9 @@
  * por e-mail ou 20 por IP em 15 min bloqueia; cadastro (e-mail ou Google) no
  * máximo 5 por IP por hora. Cada bloqueio seguido dobra o anterior.
  *
- * Google: a conta existente só é achada pelo `google_sub`. Um e-mail já
+ * Google: a conta existente só é achada pelo `google_sub`, e só entra se o
+ * e-mail confirmado pelo Google for o da conta (id plantado pelo código
+ * antigo → 409). Um e-mail já
  * cadastrado com senha e sem Google responde 409 (entre com a senha): sem
  * confirmação de e-mail, quem cadastrou o e-mail da vítima com uma senha
  * dele ficaria com o consultório que a vítima passasse a usar.
@@ -197,10 +199,17 @@ authRoutes.post("/api/auth/google", async (c) => {
   } | null;
   const claims = await verificarIdTokenGoogle(clientId, String(body?.id_token ?? ""));
   if (!claims) return c.json({ error: "Não consegui confirmar sua conta Google — tente de novo." }, 401);
-  const conta = await get<{ tenant_id: string }>(
-    "SELECT tenant_id FROM tenant_contas WHERE google_sub = ?", [claims.sub],
+  const conta = await get<{ tenant_id: string; email: string }>(
+    "SELECT tenant_id, email FROM tenant_contas WHERE google_sub = ?", [claims.sub],
   );
   if (conta) {
+    // O código antigo gravava o `google_sub` de um token sem assinatura em
+    // qualquer conta: quem plantou o próprio id na conta da vítima entraria
+    // com o Google verdadeiro dele. O e-mail confirmado pelo Google tem de
+    // ser o da conta.
+    if (String(conta.email ?? "").trim().toLowerCase() !== String(claims.email ?? "").trim().toLowerCase()) {
+      return c.json({ error: "Esta conta Google não é a do consultório. Entre com o e-mail e a senha." }, 409);
+    }
     const token = await issueToken(conta.tenant_id);
     return c.json({ ok: true, token, tenant: conta.tenant_id });
   }

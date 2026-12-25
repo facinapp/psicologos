@@ -41,11 +41,19 @@ export interface CreateBookingInput {
   /** O paciente marcou o termo ele mesmo (agenda pública). Pelo painel, sempre false. */
   termoAceito: boolean;
   origem?: string;
+  /**
+   * Chamado com o pedido já validado, logo antes de gravar (o limite da
+   * agenda pública: erro de formulário não conta). Devolve 0 para seguir ou
+   * os segundos de espera (o agendamento não é gravado).
+   */
+  antesDeGravar?: () => Promise<number>;
 }
 
 export interface CreateBookingResult {
   ok: boolean;
   error?: string;
+  /** Barrado por `antesDeGravar`: segundos de espera. */
+  esperaSegundos?: number;
   bookingId?: number;
   codigo?: "plano";
   identifier?: string;
@@ -171,6 +179,11 @@ export async function createBooking(
     return { ok: false, error: `Agende com pelo menos ${settings.antecedencia_minima_min} min de antecedência.` };
   }
 
+  if (input.antesDeGravar) {
+    const espera = await input.antesDeGravar();
+    if (espera > 0) return { ok: false, esperaSegundos: espera, error: "Muitas tentativas." };
+  }
+
   let paciente = await get<{ id: number; name: string; assinante: number }>(
     "SELECT id, name, assinante FROM pacientes WHERE tenant_id = ? AND phone = ?",
     [tenant, telefone],
@@ -221,36 +234,61 @@ export async function createBooking(
   const sinalStatus = sinalValor <= 0 ? "isento" : pixPayload ? "pendente" : "isento";
 
   // Termo da agenda pública só vale para paciente novo: num telefone já
-  // cadastrado, o aceite fica pendente até o paciente aceitar pelo link.
+  // cadastrado, o aceite fica pendente até o paciente aceitar pelo link do
+  // consultório (que leva a `termo_chave`, nunca mostrada a quem agendou).
+  // A resposta pública não diz qual dos dois aconteceu.
   const termoGravado = termoAceito && !pacienteJaCadastrado;
   const identifier = await nextBookingIdentifier();
-  const status = listaEspera ? "lista_espera" : "agendado";
+  const statusPlanejado = listaEspera ? "lista_espera" : "agendado";
+  // A vaga é conferida de novo na própria instrução que grava: dois pedidos
+  // ao mesmo tempo para a última vaga não passam os dois (o segundo vai para
+  // a lista de espera).
   const res = await run(
-    `INSERT INTO agendamentos (tenant_id, identifier, paciente_id, sessao_id, psicologo_id, scheduled_date, start_time, end_time, status, origem, observacoes, termo_aceito, termo_aceito_em, total, credito_origem, sinal_valor, sinal_status, sinal_pix)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') ELSE '' END, ?, ?, ?, ?, ?)`,
-    [tenant, identifier, paciente.id, sessao.id, psicologo.id, input.data, input.hora, fimHora, status,
+    `INSERT INTO agendamentos (tenant_id, identifier, paciente_id, sessao_id, psicologo_id, scheduled_date, start_time, end_time, status, origem, observacoes, termo_aceito, termo_aceito_em, termo_origem, termo_chave, total, credito_origem, sinal_valor, sinal_status, sinal_pix)
+     SELECT ?, ?, ?, ?, ?, ?, ?, ?,
+       CASE WHEN (SELECT COUNT(*) FROM agendamentos
+                  WHERE tenant_id = ? AND sessao_id = ? AND psicologo_id = ? AND scheduled_date = ? AND start_time = ?
+                    AND status IN ('agendado', 'confirmado', 'concluido')) >= ? THEN 'lista_espera' ELSE 'agendado' END,
+       ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') ELSE '' END, ?, lower(hex(randomblob(16))), ?, ?, ?, ?, ?`,
+    [tenant, identifier, paciente.id, sessao.id, psicologo.id, input.data, input.hora, fimHora,
+     tenant, sessao.id, psicologo.id, input.data, input.hora, sessao.capacidade,
      input.origem ?? "agendamento_publico", (input.observacoes ?? "").trim(), termoGravado ? 1 : 0, termoGravado ? 1 : 0,
+     termoGravado ? "agenda_publica" : "",
      total, creditoOrigem,
      sinalValor, sinalStatus, sinalPix],
   );
   const bookingId = Number(res.lastInsertRowid);
-  if (pacoteUsado) {
-    await run(
-      "UPDATE pacotes_pacientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ?",
+  const gravado = await get<{ status: string }>(
+    "SELECT status FROM agendamentos WHERE id = ? AND tenant_id = ?", [bookingId, tenant],
+  );
+  const status = gravado?.status ?? statusPlanejado;
+  const final = { listaEspera: status === "lista_espera", creditoOrigem, total, sinalValor, sinalPix, pixPayload };
+  // Crédito só sai do pacote se a vaga ficou e se ainda havia crédito na
+  // hora de gastar (`creditos_restantes > 0` na mesma instrução).
+  let creditoGasto = false;
+  if (pacoteUsado && status !== "lista_espera") {
+    const gasto = await run(
+      "UPDATE pacotes_pacientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
       [pacoteUsado.id, tenant],
     );
+    creditoGasto = (gasto.changes ?? 0) > 0;
+  }
+  if (creditoOrigem !== "avulso" && (status === "lista_espera" || (pacoteUsado && !creditoGasto))) {
+    // A vaga ou o crédito foram para outro pedido no meio do caminho: a
+    // sessão fica avulsa, e o consultório cobra ou aplica o crédito depois.
+    await run(
+      `UPDATE agendamentos SET credito_origem = 'avulso', total = ?, sinal_valor = 0, sinal_status = 'isento', sinal_pix = ''
+       WHERE id = ? AND tenant_id = ?`,
+      [sessao.price, bookingId, tenant],
+    );
+    Object.assign(final, { creditoOrigem: "avulso", total: sessao.price, sinalValor: 0, sinalPix: "", pixPayload: "" });
   }
   return {
     ok: true,
     bookingId,
     identifier,
     pacienteId: paciente.id,
-    listaEspera,
-    creditoOrigem,
-    total,
-    sinalValor,
-    sinalPix,
-    pixPayload,
+    ...final,
   };
 }
 
@@ -263,8 +301,8 @@ export async function createBooking(
 export async function usarCredito(
   tenant: string, bookingId: number, agora: Date = new Date(),
 ): Promise<{ ok: true; creditoOrigem: "pacote" | "assinatura" } | { ok: false; error: string }> {
-  const booking = await get<{ id: number; status: string; credito_origem: string; paciente_id: number; scheduled_date: string; sinal_status: string }>(
-    "SELECT id, status, credito_origem, paciente_id, scheduled_date, sinal_status FROM agendamentos WHERE id = ? AND tenant_id = ?",
+  const booking = await get<{ id: number; status: string; credito_origem: string; paciente_id: number; scheduled_date: string; sinal_status: string; total: number }>(
+    "SELECT id, status, credito_origem, paciente_id, scheduled_date, sinal_status, total FROM agendamentos WHERE id = ? AND tenant_id = ?",
     [bookingId, tenant],
   );
   if (!booking) return { ok: false, error: "Agendamento não encontrado." };
@@ -273,26 +311,30 @@ export async function usarCredito(
   }
   if (booking.credito_origem !== "avulso") return { ok: false, error: "Este agendamento já usa crédito." };
   const sinal = booking.sinal_status === "pendente" ? ", sinal_status = 'isento', sinal_valor = 0, sinal_pix = ''" : "";
+  // Primeiro marca o agendamento, só se ainda está avulso e ativo (numa
+  // instrução): dois cliques ao mesmo tempo não gastam dois créditos.
+  const marcar = (origem: "pacote" | "assinatura") => run(
+    `UPDATE agendamentos SET credito_origem = ?, total = 0${sinal}, updated_at = datetime('now')
+     WHERE id = ? AND tenant_id = ? AND credito_origem = 'avulso' AND status IN ('agendado', 'confirmado')`,
+    [origem, booking.id, tenant],
+  );
+  const desfazer = () => run(
+    `UPDATE agendamentos SET credito_origem = 'avulso', total = ?, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?`,
+    [booking.total, booking.id, tenant],
+  );
   const pacote = await pacoteComCredito(tenant, booking.paciente_id, agora.toISOString().slice(0, 10));
   if (pacote) {
+    if (!(await marcar("pacote")).changes) return { ok: false, error: "Este agendamento já usa crédito." };
     const gasto = await run(
       "UPDATE pacotes_pacientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
       [pacote.id, tenant],
     );
-    if (gasto.changes) {
-      await run(
-        `UPDATE agendamentos SET credito_origem = 'pacote', total = 0${sinal}, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?`,
-        [booking.id, tenant],
-      );
-      return { ok: true, creditoOrigem: "pacote" };
-    }
+    if (gasto.changes) return { ok: true, creditoOrigem: "pacote" };
+    await desfazer();
   }
   const assinatura = await assinaturaComSessões(tenant, booking.paciente_id, mesDe(booking.scheduled_date));
   if (!assinatura) return { ok: false, error: "O paciente não tem pacote nem assinatura com sessões disponíveis." };
-  await run(
-    `UPDATE agendamentos SET credito_origem = 'assinatura', total = 0${sinal}, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?`,
-    [booking.id, tenant],
-  );
+  if (!(await marcar("assinatura")).changes) return { ok: false, error: "Este agendamento já usa crédito." };
   return { ok: true, creditoOrigem: "assinatura" };
 }
 
@@ -303,10 +345,13 @@ export async function cancelBooking(tenant: string, bookingId: number): Promise<
     [bookingId, tenant],
   );
   if (!booking || booking.status === "concluido" || booking.status === "cancelado") return false;
-  await run(
-    "UPDATE agendamentos SET status = 'cancelado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ?",
+  // Só quem de fato mudou o status devolve o crédito: dois cancelamentos ao
+  // mesmo tempo não devolvem dois.
+  const mudou = await run(
+    "UPDATE agendamentos SET status = 'cancelado', updated_at = datetime('now') WHERE id = ? AND tenant_id = ? AND status NOT IN ('concluido', 'cancelado')",
     [bookingId, tenant],
   );
+  if (!mudou.changes) return false;
   if (booking.credito_origem === "pacote") {
     const pacote = await get<{ id: number }>(
       `SELECT id FROM pacotes_pacientes WHERE tenant_id = ? AND paciente_id = ?

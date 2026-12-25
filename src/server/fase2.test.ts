@@ -4,10 +4,14 @@ import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
 import { comoDono } from "./test-helpers.ts";
 
+const SUPORTE = "segredo-do-suporte-com-mais-de-24-caracteres";
+const PELO_SUPORTE = { "x-facin-suporte": SUPORTE };
+
 function setup() {
   const { db, sqlite } = makeTestDb();
   const app = createApp();
-  const env = { DB: db as never };
+  // O primeiro PIN do piloto só sai pelo suporte (header x-facin-suporte).
+  const env = { DB: db as never, FACIN_SUPORTE_TOKEN: SUPORTE };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
     const comToken = await comoDono(sqlite, path, { "content-type": "application/json", ...(headers ?? {}) });
     const res = await app.request(path, { ...init, headers: comToken }, env);
@@ -28,15 +32,15 @@ test("fase2: status sem PIN diz que não há PIN; painel sem token é 401 (sem m
 
 test("fase2: criar PIN, segundo setup dá 409, login errado dá 401", async () => {
   const { req } = setup();
-  const bad = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "12" }) });
+  const bad = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "12" }) }, PELO_SUPORTE);
   assert.equal(bad.res.status, 400);
-  const created = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "123456" }) });
+  const created = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "123456" }) }, PELO_SUPORTE);
   assert.equal(created.res.status, 200);
-  const again = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "567856" }) });
+  const again = await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "567856" }) }, PELO_SUPORTE);
   assert.equal(again.res.status, 409);
   const wrong = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "999999" }) });
   assert.equal(wrong.res.status, 401);
-  const ok = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "123456" }) });
+  const ok = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "123456" }) }, PELO_SUPORTE);
   assert.equal(ok.res.status, 200);
   assert.ok(typeof ok.body.token === "string" && ok.body.token.split(".").length === 3);
   assert.equal(ok.body.tenant, "default");
@@ -44,10 +48,10 @@ test("fase2: criar PIN, segundo setup dá 409, login errado dá 401", async () =
 
 test("fase2: com PIN criado, rotas do dono sem token são 401; com token, 200", async () => {
   const { req } = setup();
-  await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "123456" }) });
+  await req("/api/owner/setup", { method: "POST", body: JSON.stringify({ pin: "123456" }) }, PELO_SUPORTE);
   const semToken = await req("/api/owner/resumo", undefined, { authorization: "" });
   assert.equal(semToken.res.status, 401);
-  const login = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "123456" }) });
+  const login = await req("/api/owner/login", { method: "POST", body: JSON.stringify({ pin: "123456" }) }, PELO_SUPORTE);
   const token = login.body.token as string;
   const comToken = await req("/api/owner/resumo", undefined, { authorization: `Bearer ${token}` });
   assert.equal(comToken.res.status, 200);

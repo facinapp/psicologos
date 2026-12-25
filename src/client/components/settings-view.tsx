@@ -1,6 +1,6 @@
-/** Ajustes do consultório: nome, horários, antecedência, lembretes, sinal e assinatura. */
+/** Ajustes do consultório: nome, horários, antecedência, lembretes, sinal, assinatura e PIN de acesso. */
 import { useEffect, useState } from "preact/hooks";
-import { api } from "../api";
+import { api, getTenant, setToken } from "../api";
 import { Aviso } from "./ui/aviso";
 import { ErrorState } from "./ui/error-state";
 import { Skeleton } from "./ui/skeleton";
@@ -270,6 +270,59 @@ export function SettingsView() {
 
       <button class="btn-primary" style={{ marginTop: 24 }} disabled={carregando} onClick={salvar}>
         {carregando ? "Salvando..." : "Salvar ajustes"}
+      </button>
+
+      <TrocarPin />
+    </div>
+  );
+}
+
+/**
+ * PIN de acesso ao painel: 6 a 8 dígitos. Trocar pede o PIN atual ou a
+ * senha da conta; depois da troca, todo aparelho logado entra de novo.
+ */
+function TrocarPin() {
+  const [pinNovo, setPinNovo] = useState("");
+  const [prova, setProva] = useState("");
+  const [erro, setErro] = useState("");
+  const [ok, setOk] = useState("");
+  const [enviando, setEnviando] = useState(false);
+
+  async function trocar() {
+    setErro("");
+    setOk("");
+    setEnviando(true);
+    try {
+      // Só dígitos: é o PIN atual; senão, a senha da conta.
+      const corpo = /^\d{4,8}$/.test(prova) ? { pin_novo: pinNovo, pin_atual: prova } : { pin_novo: pinNovo, senha: prova };
+      const r = await api<{ token: string; tenant: string }>("POST", "/api/owner/pin", corpo);
+      setToken(r.token, r.tenant || getTenant() || undefined);
+      setPinNovo("");
+      setProva("");
+      setOk("PIN trocado. Os outros aparelhos precisam entrar de novo.");
+    } catch (e) {
+      setErro((e as Error).message);
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  return (
+    <div>
+      <h2 class="secao">PIN de acesso</h2>
+      <p class="subtitulo">De 6 a 8 números. Quem ainda usa PIN de 4 números deve trocar aqui.</p>
+      <Aviso tipo="erro" texto={erro} />
+      <Aviso tipo="ok" texto={ok} />
+      <label class="label" htmlFor="cfg-pin-novo">PIN novo</label>
+      <input id="cfg-pin-novo" class="field" type="password" inputMode="numeric" autoComplete="new-password" maxLength={8}
+        value={pinNovo} onInput={(e) => setPinNovo((e.target as HTMLInputElement).value.replace(/\D/g, ""))} />
+      <div style={{ marginTop: 12 }}>
+        <label class="label" htmlFor="cfg-pin-prova">PIN atual ou senha da conta</label>
+        <input id="cfg-pin-prova" class="field" type="password" autoComplete="current-password"
+          value={prova} onInput={(e) => setProva((e.target as HTMLInputElement).value)} />
+      </div>
+      <button class="btn-secondary" style={{ marginTop: 12 }} disabled={enviando || pinNovo.length < 6} onClick={trocar}>
+        {enviando ? "Trocando..." : "Trocar PIN"}
       </button>
     </div>
   );

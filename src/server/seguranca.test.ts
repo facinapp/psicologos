@@ -22,10 +22,14 @@ function proximoDiaUtil(dias = 1): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
+/** Segredo do suporte nos testes: o primeiro PIN do piloto só sai com ele. */
+const SUPORTE = "segredo-do-suporte-com-mais-de-24-caracteres";
+const PELO_SUPORTE = { "x-facin-suporte": SUPORTE };
+
 function setup(envExtra: Record<string, unknown> = {}) {
   const { db, sqlite } = makeTestDb();
   const app = createApp();
-  const env = { DB: db as never, ...envExtra };
+  const env = { DB: db as never, FACIN_SUPORTE_TOKEN: SUPORTE, ...envExtra };
   const req = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const res = await app.request(path, {
       method,
@@ -98,14 +102,14 @@ test("setup: PIN de outro consultório dá 404; consultório cadastrado sem toke
     0, "o setup reservou o PIN de um consultório que ainda não existe",
   );
   const vitima = await criarConsultorio(req, "Consultório Alvo");
-  const ataque = await req("POST", "/api/owner/setup", { pin: "1234" }, { "x-facin-tenant": vitima.tenant });
-  assert.equal(ataque.status, 401);
+  const ataque = await req("POST", "/api/owner/setup", { pin: "123456" }, { "x-facin-tenant": vitima.tenant });
+  assert.equal(ataque.status, 404);
   const row = sqlite.prepare("SELECT pin_hash FROM owner_auth WHERE tenant_id = ?").get(vitima.tenant) as { pin_hash: string };
   assert.equal(row.pin_hash, "", "o PIN do consultório foi gravado sem login");
   const login = await req("POST", "/api/owner/login", { pin: "1234" }, { "x-facin-tenant": vitima.tenant });
   assert.equal(login.status, 401);
   // Com a instalação já tendo acesso, o `default` também não cria PIN sem token.
-  const piloto = await req("POST", "/api/owner/setup", { pin: "1234" });
+  const piloto = await req("POST", "/api/owner/setup", { pin: "123456" }, PELO_SUPORTE);
   assert.equal(piloto.status, 404);
   // Logado na conta, o dono cria o PIN dele (uma vez).
   const doDono = await req("POST", "/api/owner/setup", { pin: "864213" }, vitima.auth);
@@ -139,7 +143,7 @@ test("guarda: sem token é 401 mesmo sem PIN; token de outro consultório també
 
 test("limite: 5 PINs errados bloqueiam o 6º, até o certo; senha e cadastro também", async () => {
   const { req } = setup();
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "246802" })).status, 200);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246802" }, PELO_SUPORTE)).status, 200);
   for (let i = 0; i < 5; i++) {
     const r = await req("POST", "/api/owner/login", { pin: "1111" }, { "cf-connecting-ip": "203.0.113.9" });
     assert.equal(r.status, 401);
@@ -261,7 +265,7 @@ test("público: prontuário, evolução, observações e nomes de paciente nunca
   const soTelefone = await req("GET", `/api/public/meus-agendamentos?telefone=81988887777&tenant=${loja.tenant}`);
   assert.equal(soTelefone.status, 400);
   assert.equal(soTelefone.body.agendamentos, undefined);
-  const codigoErrado = await req("GET", `/api/public/meus-agendamentos?telefone=81988887777&codigo=SES-999&tenant=${loja.tenant}`);
+  const codigoErrado = await req("GET", `/api/public/meus-agendamentos?telefone=81988887777&codigo=SES-999-2222222&tenant=${loja.tenant}`);
   assert.deepEqual(codigoErrado.body.agendamentos, []);
   const meus = await req("GET", `/api/public/meus-agendamentos?telefone=81988887777&codigo=${primeira.body.identifier}&tenant=${loja.tenant}`);
   assert.equal(meus.status, 200);
@@ -293,7 +297,7 @@ test("público: prontuário, evolução, observações e nomes de paciente nunca
   semVazamento("remarcar", remarcado.body);
 
   // Sem o código certo, o telefone sozinho não remarca nem cancela.
-  const semCodigo = await req("POST", `/api/public/agendamentos/SES-999/cancelar?tenant=${loja.tenant}`, { telefone });
+  const semCodigo = await req("POST", `/api/public/agendamentos/SES-999-2222222/cancelar?tenant=${loja.tenant}`, { telefone });
   assert.equal(semCodigo.status, 404);
   const outroTelefone = await req("POST", `/api/public/agendamentos/${primeira.body.identifier}/cancelar?tenant=${loja.tenant}`, {
     telefone: "(81) 91111-2222",
@@ -339,23 +343,38 @@ test("consentimento: só o próprio paciente aceita o termo, com data e hora; o 
   assert.equal(peloPainel.status, 201, JSON.stringify(peloPainel.body));
   assert.deepEqual({ ...termo(peloPainel.body.identifier) }, { termo_aceito: 0, termo_aceito_em: "" });
 
-  // O paciente aceita depois, com o código e o telefone dele.
+  // O paciente aceita depois, pelo link que o consultório manda: código,
+  // telefone e a chave do termo, que só o painel mostra.
+  const lista = await req("GET", `/api/owner/agendamentos?tenant=${loja.tenant}`, undefined, loja.auth);
+  const chave = lista.body.agendamentos.find((b: any) => b.identifier === peloPainel.body.identifier).termo_chave as string;
+  assert.match(chave, /^[0-9a-f]{32}$/);
+  assert.equal(JSON.stringify(peloPainel.body).includes(chave), false);
   const naoMarcou = await req("POST", `/api/public/agendamentos/${peloPainel.body.identifier}/termo?tenant=${loja.tenant}`, {
-    telefone: "(81) 96666-2222",
+    telefone: "(81) 96666-2222", chave,
   });
   assert.equal(naoMarcou.status, 400);
   const outro = await req("POST", `/api/public/agendamentos/${peloPainel.body.identifier}/termo?tenant=${loja.tenant}`, {
-    telefone: "(81) 96666-1111", termo_aceito: true,
+    telefone: "(81) 96666-1111", termo_aceito: true, chave,
   });
   assert.equal(outro.status, 404);
-  assert.equal(termo(peloPainel.body.identifier).termo_aceito, 0);
-  const aceito = await req("POST", `/api/public/agendamentos/${peloPainel.body.identifier}/termo?tenant=${loja.tenant}`, {
+  const semChave = await req("POST", `/api/public/agendamentos/${peloPainel.body.identifier}/termo?tenant=${loja.tenant}`, {
     telefone: "(81) 96666-2222", termo_aceito: true,
   });
+  assert.equal(semChave.status, 400);
+  const chaveErrada = await req("POST", `/api/public/agendamentos/${peloPainel.body.identifier}/termo?tenant=${loja.tenant}`, {
+    telefone: "(81) 96666-2222", termo_aceito: true, chave: "0".repeat(32),
+  });
+  assert.equal(chaveErrada.status, 404);
+  assert.equal(termo(peloPainel.body.identifier).termo_aceito, 0);
+  const aceito = await req("POST", `/api/public/agendamentos/${peloPainel.body.identifier}/termo?tenant=${loja.tenant}`, {
+    telefone: "(81) 96666-2222", termo_aceito: true, chave,
+  });
   assert.equal(aceito.status, 200);
-  assert.equal(aceito.body.booking.termo_aceito, true);
+  assert.equal(aceito.body.booking.termo_aceito, undefined, "a resposta pública não diz o estado do termo");
   assert.equal(termo(peloPainel.body.identifier).termo_aceito, 1);
   assert.notEqual(termo(peloPainel.body.identifier).termo_aceito_em, "");
+  const origem = sqlite.prepare("SELECT termo_origem FROM agendamentos WHERE identifier = ?").get(peloPainel.body.identifier) as { termo_origem: string };
+  assert.equal(origem.termo_origem, "link_do_consultorio");
 });
 
 test("titular: o dono exporta tudo de um paciente e apaga o paciente com todos os registros", async () => {
@@ -619,7 +638,7 @@ test("B1: a migração cria a linha em tenants para consultório antigo com aces
 
 test("limite: 30 PINs errados em paralelo, no máximo 5 passam do limite", async () => {
   const { req } = setup();
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "246802" })).status, 200);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246802" }, PELO_SUPORTE)).status, 200);
   const respostas = await Promise.all(Array.from({ length: 30 }, (_, i) =>
     req("POST", "/api/owner/login", { pin: String(100000 + i) }, { "cf-connecting-ip": `203.0.113.${i + 1}` })));
   const naoBarrados = respostas.filter((r) => r.status !== 429).length;
@@ -630,8 +649,8 @@ test("limite: 30 PINs errados em paralelo, no máximo 5 passam do limite", async
 
 test("pin: PIN novo precisa de 6 dígitos; o status público não diz quem tem PIN", async () => {
   const { req } = setup();
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "1234" })).status, 400);
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "123456" })).status, 200);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "1234" }, PELO_SUPORTE)).status, 400);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "123456" }, PELO_SUPORTE)).status, 200);
   const status = await req("GET", "/api/owner/status");
   assert.equal(status.body.hasPin, undefined);
 });
@@ -657,8 +676,8 @@ test("google: e-mail cadastrado com senha por outra pessoa não entra nem liga p
   assert.equal(conta.google_sub, "", "o Google da vítima foi ligado à conta do atacante");
 });
 
-test("A1: o código não é sequencial; consultar, cancelar, remarcar e aceitar o termo têm limite por IP e por telefone", async () => {
-  const { req } = setup();
+test("A1: o código não é sequencial; código antigo SES-N é recusado nas rotas públicas; consultar, cancelar, remarcar e aceitar o termo têm limite por IP em cada consultório", async () => {
+  const { req, sqlite } = setup();
   const loja = await criarConsultorio(req, "Consultório Enumeração");
   const { sessao, psicologo } = await primeiros(req, loja.tenant);
   const telefone = "81977776666";
@@ -669,39 +688,99 @@ test("A1: o código não é sequencial; consultar, cancelar, remarcar e aceitar 
   assert.equal(r.status, 201);
   const codigo = r.body.identifier as string;
   const numero = codigo.split("-").slice(0, 2).join("-");
-  assert.match(codigo, /^SES-\d+-[2-9A-HJKMNP-Z]{6}$/);
+  assert.match(codigo, /^SES-\d+-[2-9A-HJKMNP-Z]{7}$/);
 
-  // Com o número certo e o telefone certo, sem o sufixo, nada aparece.
+  // Com o número certo e o telefone certo, sem o sufixo: formato antigo, recusado.
   const ip = { "cf-connecting-ip": "203.0.113.77" };
   const tentativa = await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=${numero}&tenant=${loja.tenant}`, undefined, ip);
-  assert.deepEqual(tentativa.body.agendamentos, []);
+  assert.equal(tentativa.status, 400);
+  assert.equal(tentativa.body.agendamentos, undefined);
   // A consulta certa não diz o tipo de sessão (dado de saúde), só data, hora, psicólogo e status.
   const certa = await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=${codigo}&tenant=${loja.tenant}`, undefined, ip);
   assert.equal(certa.body.agendamentos[0].identifier, codigo);
   assert.equal(certa.body.agendamentos[0].sessao_name, undefined);
   assert.ok(!JSON.stringify(certa.body).includes("Terapia"), "a consulta pública nomeou o tipo de terapia");
 
-  // Mesmo IP: a consulta depois de LIMITE_CONSULTA.max em 15 min é barrada, nas quatro rotas juntas.
-  for (let k = 3; k <= LIMITE_CONSULTA.max; k++) {
+  // Mesmo IP: passou de LIMITE_CONSULTA.max em 15 min, barrado, nas quatro rotas juntas.
+  for (let k = 2; k <= LIMITE_CONSULTA.max; k++) {
+    const falso = `SES-${k}-2222222`;
     const rota = k % 4;
     const res = rota === 0
-      ? await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=SES-${k}&tenant=${loja.tenant}`, undefined, ip)
+      ? await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=${falso}&tenant=${loja.tenant}`, undefined, ip)
       : rota === 1
-        ? await req("POST", `/api/public/agendamentos/SES-${k}/cancelar?tenant=${loja.tenant}`, { telefone }, ip)
+        ? await req("POST", `/api/public/agendamentos/${falso}/cancelar?tenant=${loja.tenant}`, { telefone }, ip)
         : rota === 2
-          ? await req("POST", `/api/public/agendamentos/SES-${k}/termo?tenant=${loja.tenant}`, { telefone, termo_aceito: true }, ip)
-          : await req("POST", `/api/public/agendamentos/SES-${k}/remarcar?tenant=${loja.tenant}`, { telefone, data: proximoDiaUtil(2), hora: "11:00" }, ip);
+          ? await req("POST", `/api/public/agendamentos/${falso}/termo?tenant=${loja.tenant}`, { telefone, termo_aceito: true, chave: "x" }, ip)
+          : await req("POST", `/api/public/agendamentos/${falso}/remarcar?tenant=${loja.tenant}`, { telefone, data: proximoDiaUtil(2), hora: "11:00" }, ip);
     assert.notEqual(res.status, 429, `tentativa ${k} barrada cedo demais`);
   }
   const barrada = await req("POST", `/api/public/agendamentos/${codigo}/cancelar?tenant=${loja.tenant}`, { telefone }, ip);
   assert.equal(barrada.status, 429);
+  // Outro endereço do mesmo /64 do IPv6 conta junto.
+  const v6 = (fim: string) => ({ "cf-connecting-ip": `2001:db8:77:1::${fim}` });
+  for (let k = 1; k <= LIMITE_CONSULTA.max; k++) {
+    await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=SES-${k}-3333333&tenant=${loja.tenant}`, undefined, v6(k.toString(16)));
+  }
+  assert.equal((await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=${codigo}&tenant=${loja.tenant}`, undefined, v6("ffff"))).status, 429);
 
-  // De IPs diferentes, o mesmo telefone também para no limite (contando as acima).
-  const outroIp = await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=${codigo}&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "203.0.113.200" });
-  assert.equal(outroIp.status, 429);
-  // Outro telefone, outro IP: segue.
-  const livre = await req("GET", `/api/public/meus-agendamentos?telefone=81911112222&codigo=SES-1&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "203.0.113.201" });
-  assert.equal(livre.status, 200);
+  // O limite é por IP e consultório, não por telefone: o paciente, de outro
+  // IP, consulta e cancela o próprio agendamento mesmo depois das tentativas
+  // de terceiros com o telefone dele.
+  const paciente = { "cf-connecting-ip": "203.0.113.200" };
+  const dele = await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=${codigo}&tenant=${loja.tenant}`, undefined, paciente);
+  assert.equal(dele.status, 200);
+  assert.equal(dele.body.agendamentos.length, 1);
+
+  // Código antigo (agendamento de antes do deploy): só pelo painel. A rota
+  // pública recusa sem dizer se ele existe, e não cancela nem remarca.
+  sqlite.prepare("UPDATE agendamentos SET identifier = 'SES-7' WHERE identifier = ?").run(codigo);
+  for (const [metodo, caminho, corpo] of [
+    ["GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=SES-7&tenant=${loja.tenant}`, undefined],
+    ["POST", `/api/public/agendamentos/SES-7/cancelar?tenant=${loja.tenant}`, { telefone }],
+    ["POST", `/api/public/agendamentos/SES-7/remarcar?tenant=${loja.tenant}`, { telefone, data: proximoDiaUtil(2), hora: "11:00" }],
+  ] as const) {
+    const res = await req(metodo, caminho, corpo, { "cf-connecting-ip": "203.0.113.201" });
+    assert.equal(res.status, 400, caminho);
+    assert.match(res.body.error, /consultório/);
+    const naoExiste = await req(metodo, caminho.replace("SES-7", "SES-8"), corpo, { "cf-connecting-ip": "203.0.113.201" });
+    assert.deepEqual([naoExiste.status, naoExiste.body], [res.status, res.body], "a resposta ao código antigo diz se ele existe");
+  }
+  const st = sqlite.prepare("SELECT status, scheduled_date FROM agendamentos WHERE identifier = 'SES-7'").get() as { status: string; scheduled_date: string };
+  assert.equal(st.status, "agendado");
+  // O consultório segue vendo e mexendo nele pelo painel.
+  const painel = await req("GET", `/api/owner/agendamentos?tenant=${loja.tenant}`, undefined, loja.auth);
+  assert.ok(painel.body.agendamentos.some((b: any) => b.identifier === "SES-7"));
+});
+
+test("A1: enumeração: com o telefone e o próprio código, adivinhar o código do vizinho não dá", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarConsultorio(req, "Consultório Vizinhança");
+  const { sessao, psicologo } = await primeiros(req, loja.tenant);
+  const telefone = "81966665555";
+  // A vítima agenda; o atacante sabe o telefone dela e agenda logo depois.
+  const vitima = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Vítima", telefone, sessao_id: sessao, psicologo_id: psicologo, data: proximoDiaUtil(), hora: "08:00", termo_aceito: true,
+  });
+  const meu = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Atacante", telefone: "81955554444", sessao_id: sessao, psicologo_id: psicologo, data: proximoDiaUtil(), hora: "09:00", termo_aceito: true,
+  });
+  const [, n] = (meu.body.identifier as string).split("-");
+  const sufixo = (meu.body.identifier as string).split("-")[2];
+  // Vizinhos de número, com o sufixo dele, sem sufixo e com sufixos parecidos.
+  const palpites: string[] = [];
+  for (let d = 1; d <= 3; d++) {
+    const v = Number(n) - d;
+    palpites.push(`SES-${v}`, `SES-${v}-${sufixo}`, `SES-${v}-${sufixo.slice(0, 6)}2`, `SES-${v}-2222222`);
+  }
+  for (const [i, palpite] of palpites.entries()) {
+    const ip = { "cf-connecting-ip": `203.0.113.${100 + i}` };
+    const ver = await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=${palpite}&tenant=${loja.tenant}`, undefined, ip);
+    assert.ok(!ver.body.agendamentos?.length, `${palpite} achou o agendamento da vítima`);
+    const cancelar = await req("POST", `/api/public/agendamentos/${palpite}/cancelar?tenant=${loja.tenant}`, { telefone }, ip);
+    assert.notEqual(cancelar.status, 200, `${palpite} cancelou o agendamento da vítima`);
+  }
+  const st = sqlite.prepare("SELECT status FROM agendamentos WHERE identifier = ?").get(vitima.body.identifier) as { status: string };
+  assert.equal(st.status, "agendado");
 });
 
 test("B3: agendar pela agenda pública tem limite por IP e consultório; consultório que não existe dá 404 sem criar nada", async () => {
@@ -830,4 +909,177 @@ test("M5: banco sem a migração dá erro em vez de cair calado nos padrões das
   sqlite.exec("ALTER TABLE configuracoes DROP COLUMN pix_chave");
   const r = await req("GET", `/api/public/consultorio?tenant=${loja.tenant}`);
   assert.equal(r.status, 500, "sem a coluna nova, a vitrine mostrou os padrões como se nada tivesse acontecido");
+});
+
+test("rodada 3, limite público: erro de formulário não conta; só o pedido válido gasta o limite", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarConsultorio(req, "Consultório Formulário");
+  const { sessao, psicologo } = await primeiros(req, loja.tenant);
+  const ip = { "cf-connecting-ip": "203.0.113.90" };
+  // Muitos erros de formulário seguidos (telefone sem DDD, sem termo, sessão errada).
+  for (let i = 0; i < LIMITE_PUBLICO.max + 5; i++) {
+    const erro = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+      nome: "Paciente Distraído", telefone: i % 2 ? "9999-1234" : "81999990000", sessao_id: i % 3 ? sessao : 9999, psicologo_id: psicologo,
+      data: proximoDiaUtil(), hora: "15:00", termo_aceito: i % 2 === 1,
+    }, ip);
+    assert.equal(erro.status, 400, `erro ${i}: ${JSON.stringify(erro.body)}`);
+  }
+  const certo = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Paciente Distraído", telefone: "81999990000", sessao_id: sessao, psicologo_id: psicologo,
+    data: proximoDiaUtil(), hora: "15:00", termo_aceito: true,
+  }, ip);
+  assert.equal(certo.status, 201, JSON.stringify(certo.body));
+  const chave = sqlite.prepare("SELECT tentativas FROM tentativas_login WHERE chave = ?").get(`pub:${loja.tenant}:203.0.113.90`) as { tentativas: number };
+  assert.equal(chave.tentativas, 1);
+});
+
+test("rodada 3, termo: a resposta não diz se o telefone é paciente, e quem agendou com o telefone dele não aceita o termo pelo link", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarConsultorio(req, "Consultório Oráculo");
+  const { sessao, psicologo } = await primeiros(req, loja.tenant);
+  const telefone = "81921212121";
+  const corpo = (nome: string, tel: string, hora: string) => ({
+    nome, telefone: tel, sessao_id: sessao, psicologo_id: psicologo, data: proximoDiaUtil(), hora, termo_aceito: true,
+  });
+  assert.equal((await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, corpo("Paciente Real", telefone, "08:00"))).status, 201);
+  // Mesmo pedido, um com telefone de paciente e outro com telefone novo.
+  const dePaciente = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, corpo("Curioso", telefone, "10:00"));
+  const deNovo = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, corpo("Curioso", "81932323232", "11:00"));
+  assert.equal(dePaciente.status, 201);
+  assert.equal(deNovo.status, 201);
+  const forma = (b: Record<string, any>) => {
+    const { identifier: _i, booking, ...resto } = b;
+    const { identifier: _b, start_time: _s, end_time: _e, ...bk } = booking;
+    return { ...resto, booking: bk };
+  };
+  assert.deepEqual(forma(dePaciente.body), forma(deNovo.body), "a resposta muda quando o telefone já é paciente");
+  for (const [codigo, tel] of [[dePaciente.body.identifier, telefone], [deNovo.body.identifier, "81932323232"]] as const) {
+    const meus = await req("GET", `/api/public/meus-agendamentos?telefone=${tel}&codigo=${codigo}&tenant=${loja.tenant}`);
+    assert.equal(meus.body.agendamentos[0].termo_aceito, undefined);
+  }
+  // Quem agendou tem o código e o telefone, mas não a chave do termo.
+  for (const chave of [undefined, "", dePaciente.body.identifier, "0".repeat(32)]) {
+    const aceitar = await req("POST", `/api/public/agendamentos/${dePaciente.body.identifier}/termo?tenant=${loja.tenant}`, {
+      telefone, termo_aceito: true, ...(chave === undefined ? {} : { chave }),
+    });
+    assert.notEqual(aceitar.status, 200, `chave ${chave} aceitou o termo`);
+  }
+  const t = sqlite.prepare("SELECT termo_aceito, termo_origem FROM agendamentos WHERE identifier = ?").get(dePaciente.body.identifier) as { termo_aceito: number; termo_origem: string };
+  assert.deepEqual({ ...t }, { termo_aceito: 0, termo_origem: "" }, "o termo foi aceito em nome do paciente por quem digitou o telefone dele");
+  // O aceite na hora (telefone novo) fica marcado como da agenda pública, sem confirmação do telefone.
+  const n = sqlite.prepare("SELECT termo_aceito, termo_origem FROM agendamentos WHERE identifier = ?").get(deNovo.body.identifier) as { termo_aceito: number; termo_origem: string };
+  assert.deepEqual({ ...n }, { termo_aceito: 1, termo_origem: "agenda_publica" });
+});
+
+test("rodada 3, corridas: dois cliques em usar crédito gastam 1; dois cancelamentos devolvem 1; a última vaga não sai duas vezes", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarConsultorio(req, "Consultório Corrida");
+  const { sessao, psicologo } = await primeiros(req, loja.tenant);
+  const telefone = "81943434343";
+  const agendar = (hora: string, tel = telefone, nome = "Paciente Corrida") => req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome, telefone: tel, sessao_id: sessao, psicologo_id: psicologo, data: proximoDiaUtil(3), hora, termo_aceito: true,
+  });
+  const primeira = await agendar("08:00");
+  const paciente = sqlite.prepare("SELECT id FROM pacientes WHERE tenant_id = ? AND phone = ?").get(loja.tenant, telefone) as { id: number };
+  const pacoteId = (sqlite.prepare("SELECT id FROM pacotes WHERE tenant_id = ? LIMIT 1").get(loja.tenant) as { id: number }).id;
+  assert.equal((await req("POST", `/api/owner/pacientes/${paciente.id}/pacote`, { pacote_id: pacoteId, forma_pagamento: "pix" }, loja.auth)).status, 201);
+  const creditos = () => (sqlite.prepare("SELECT creditos_restantes FROM pacotes_pacientes WHERE tenant_id = ? AND paciente_id = ?").get(loja.tenant, paciente.id) as { creditos_restantes: number }).creditos_restantes;
+  const inicial = creditos();
+  const id = (sqlite.prepare("SELECT id FROM agendamentos WHERE identifier = ?").get(primeira.body.identifier) as { id: number }).id;
+
+  const usos = await Promise.all(Array.from({ length: 8 }, () => req("POST", `/api/owner/agendamentos/${id}/usar-credito`, {}, loja.auth)));
+  assert.equal(usos.filter((r) => r.status === 200).length, 1, JSON.stringify(usos.map((r) => r.status)));
+  assert.equal(creditos(), inicial - 1, "dois cliques gastaram mais de um crédito");
+
+  const cancelamentos = await Promise.all(Array.from({ length: 6 }, () => req("PATCH", `/api/owner/agendamentos/${id}/status`, { status: "cancelado" }, loja.auth)));
+  assert.ok(cancelamentos.some((r) => r.status === 200));
+  assert.equal(creditos(), inicial, "cancelamentos simultâneos devolveram mais de um crédito");
+
+  // Sessão individual (capacidade 1): cinco pedidos ao mesmo tempo, uma vaga.
+  const juntos = await Promise.all(Array.from({ length: 5 }, (_, i) => agendar("14:00", `8194000000${i}`, `Paciente ${i}`)));
+  assert.ok(juntos.every((r) => r.status === 201), JSON.stringify(juntos.map((r) => r.body)));
+  const ativos = (sqlite.prepare(
+    "SELECT COUNT(*) as n FROM agendamentos WHERE tenant_id = ? AND scheduled_date = ? AND start_time = '14:00' AND status IN ('agendado','confirmado')",
+  ).get(loja.tenant, proximoDiaUtil(3)) as { n: number }).n;
+  assert.equal(ativos, 1, "a mesma vaga saiu para mais de um paciente");
+  assert.equal(juntos.filter((r) => r.body.lista_espera === false).length, 1);
+});
+
+test("rodada 3, google: id do Google plantado na conta da vítima não entra com o token verdadeiro do atacante (409)", async (t) => {
+  const original = globalThis.fetch;
+  const clientId = "cliente.apps.googleusercontent.com";
+  // O Google confirma o token do atacante: o e-mail é o dele, não o da vítima.
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    aud: clientId, iss: "accounts.google.com", email_verified: "true",
+    exp: String(Math.floor(Date.now() / 1000) + 600), email: "atacante@gmail.com", sub: "google-do-atacante", name: "Atacante",
+  }), { status: 200 })) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const { req, sqlite } = setup({ GOOGLE_CLIENT_ID: clientId });
+  const vitima = await criarConsultorio(req, "Consultório Plantado");
+  // O código antigo gravou o google_sub do atacante na conta da vítima.
+  sqlite.prepare("UPDATE tenant_contas SET google_sub = 'google-do-atacante' WHERE email = ?").run(vitima.email);
+  const r = await req("POST", "/api/auth/google", { id_token: "token-verdadeiro-do-atacante" });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(r.body.token, undefined);
+  assert.equal(r.body.tenant, undefined);
+  // O dono de verdade (e-mail igual, maiúsculas à parte) entra.
+  sqlite.prepare("UPDATE tenant_contas SET email = ? WHERE tenant_id = ?").run("ATACANTE@gmail.com", vitima.tenant);
+  const dono = await req("POST", "/api/auth/google", { id_token: "token-do-dono" });
+  assert.equal(dono.status, 200, JSON.stringify(dono.body));
+  assert.equal(dono.body.tenant, vitima.tenant);
+});
+
+test("rodada 3, PIN: trocar pede o PIN atual ou a senha, exige 6 a 8 dígitos, derruba os tokens antigos; o PIN antigo de 4 ainda entra", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarConsultorio(req, "Consultório PIN");
+  // Sem PIN ainda: o dono logado cria (6 a 8 dígitos).
+  assert.equal((await req("POST", "/api/owner/pin", { pin_novo: "1234" }, loja.auth)).status, 400);
+  const criado = await req("POST", "/api/owner/pin", { pin_novo: "135790" }, loja.auth);
+  assert.equal(criado.status, 200, JSON.stringify(criado.body));
+  const auth = { authorization: `Bearer ${criado.body.token}`, "x-facin-tenant": loja.tenant };
+  assert.equal((await req("GET", "/api/owner/me", undefined, loja.auth)).status, 401, "o token de antes da troca ainda vale");
+  // Token roubado sozinho não troca o PIN existente.
+  for (const prova of [{}, { pin_atual: "000000" }, { senha: "senha-errada" }]) {
+    const r = await req("POST", "/api/owner/pin", { pin_novo: "999999", ...prova }, { ...auth, "cf-connecting-ip": "203.0.113.50" });
+    assert.equal(r.status, 401, JSON.stringify(prova));
+  }
+  // Nem pelo setup.
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "999999" }, auth)).status, 409);
+  assert.equal((await req("POST", "/api/owner/login", { pin: "999999" }, { "x-facin-tenant": loja.tenant })).status, 401);
+  // Com o PIN atual troca; com a senha da conta também.
+  const comPin = await req("POST", "/api/owner/pin", { pin_novo: "24681357", pin_atual: "135790" }, auth);
+  assert.equal(comPin.status, 200, JSON.stringify(comPin.body));
+  const auth2 = { authorization: `Bearer ${comPin.body.token}`, "x-facin-tenant": loja.tenant };
+  const comSenha = await req("POST", "/api/owner/pin", { pin_novo: "86420864", senha: "senha123" }, auth2);
+  assert.equal(comSenha.status, 200, JSON.stringify(comSenha.body));
+  assert.equal((await req("POST", "/api/owner/login", { pin: "86420864" }, { "x-facin-tenant": loja.tenant })).status, 200);
+  // PIN antigo de 4 dígitos (de antes da regra) ainda entra no login.
+  const { hashPin } = await import("./core/cripto.ts");
+  sqlite.prepare("UPDATE owner_auth SET pin_hash = ? WHERE tenant_id = ?").run(await hashPin("4321"), loja.tenant);
+  assert.equal((await req("POST", "/api/owner/login", { pin: "4321" }, { "x-facin-tenant": loja.tenant, "cf-connecting-ip": "203.0.113.51" })).status, 200);
+});
+
+test("rodada 3, piloto: o primeiro PIN do default só sai com o segredo do suporte; sem o segredo no Worker, 404", async () => {
+  // Banco novo, nenhuma linha em owner_auth: antes, o primeiro anônimo criava o PIN.
+  const semSegredo = setup({ FACIN_SUPORTE_TOKEN: "" });
+  assert.equal((await semSegredo.req("POST", "/api/owner/setup", { pin: "123456" })).status, 404);
+  assert.equal((await semSegredo.req("POST", "/api/owner/setup", { pin: "123456" }, PELO_SUPORTE)).status, 404);
+  assert.equal((await semSegredo.req("PUT", "/api/suporte/acesso/default", { pin: "123456" }, PELO_SUPORTE)).status, 404);
+  assert.equal((semSegredo.sqlite.prepare("SELECT COUNT(*) as n FROM owner_auth").get() as { n: number }).n, 0);
+
+  const { req, sqlite } = setup();
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "123456" })).status, 404);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "123456" }, { "x-facin-suporte": "chute" })).status, 404);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) as n FROM owner_auth").get() as { n: number }).n, 0);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "123456" }, PELO_SUPORTE)).status, 200);
+  assert.equal((await req("POST", "/api/owner/login", { pin: "123456" })).status, 200);
+
+  // Pelo suporte, o acesso de um consultório sem entrada (modo aberto antigo).
+  const loja = await criarConsultorio(req, "Consultório Sem Entrada");
+  assert.equal((await req("PUT", `/api/suporte/acesso/${loja.tenant}`, { pin: "112233" })).status, 401);
+  assert.equal((await req("PUT", `/api/suporte/acesso/${loja.tenant}`, { pin: "1122" }, PELO_SUPORTE)).status, 400);
+  assert.equal((await req("PUT", "/api/suporte/acesso/nao-existe", { pin: "112233" }, PELO_SUPORTE)).status, 404);
+  assert.equal((await req("PUT", `/api/suporte/acesso/${loja.tenant}`, { pin: "112233" }, PELO_SUPORTE)).status, 200);
+  assert.equal((await req("GET", "/api/owner/me", undefined, loja.auth)).status, 401, "o token de antes do suporte ainda vale");
+  assert.equal((await req("POST", "/api/owner/login", { pin: "112233" }, { "x-facin-tenant": loja.tenant })).status, 200);
 });

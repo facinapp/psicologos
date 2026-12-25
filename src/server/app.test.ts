@@ -65,7 +65,7 @@ test("API: agendamento público cria SES-N com termo e código", async () => {
   const { req } = setup();
   const { res, body } = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   assert.equal(res.status, 201);
-  assert.match(body.identifier, /^SES-1-[2-9A-HJKMNP-Z]{6}$/);
+  assert.match(body.identifier, /^SES-1-[2-9A-HJKMNP-Z]{7}$/);
   assert.equal(body.booking.status, "agendado");
   assert.equal(body.total, 150);
   assert.equal(body.booking.start_time, "08:00");
@@ -76,9 +76,10 @@ test("API: agendamento público cria SES-N com termo e código", async () => {
   const meus = await req(`/api/public/meus-agendamentos?telefone=(81) 99999-8888&codigo=${body.identifier.toLowerCase()}`);
   assert.equal(meus.body.agendamentos.length, 1);
   assert.equal(meus.body.agendamentos[0].identifier, body.identifier);
-  // Só o número (SES-1) não acha mais o agendamento: o sufixo aleatório é o segredo.
+  // Só o número (SES-1, o formato antigo) é recusado: o sufixo aleatório é o segredo.
   const soNumero = await req("/api/public/meus-agendamentos?telefone=(81) 99999-8888&codigo=SES-1");
-  assert.deepEqual(soNumero.body.agendamentos, []);
+  assert.equal(soNumero.res.status, 400);
+  assert.equal(soNumero.body.agendamentos, undefined);
 });
 
 test("API: agendamento rejeita telefone sem DDD, termo não aceito e domingo fechado", async () => {

@@ -54,7 +54,7 @@ test("guarda: token da conta abre a rota do dono só no próprio tenant; PIN só
     method: "POST",
     body: JSON.stringify({ pin: "246802" }),
   }, { "x-facin-tenant": tenant });
-  assert.equal(pinSemConta.res.status, 401);
+  assert.equal(pinSemConta.res.status, 404);
   const pinCriado = await req("/api/owner/setup", {
     method: "POST",
     body: JSON.stringify({ pin: "246802" }),

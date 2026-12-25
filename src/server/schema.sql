@@ -192,6 +192,11 @@ CREATE TABLE IF NOT EXISTS agendamentos (
   termo_aceito INTEGER NOT NULL DEFAULT 0,
   -- Quando o próprio paciente marcou o termo (vazio = ainda não aceitou).
   termo_aceito_em TEXT NOT NULL DEFAULT '',
+  -- Como o termo foi aceito: 'agenda_publica' (marcado por quem agendou,
+  -- telefone não confirmado) ou 'link_do_consultorio' (pelo link com a chave).
+  termo_origem TEXT NOT NULL DEFAULT '',
+  -- Segredo do link do termo: só o painel mostra; quem agenda não recebe.
+  termo_chave TEXT NOT NULL DEFAULT '',
   total REAL NOT NULL DEFAULT 0,
   forma_pagamento TEXT DEFAULT '',
   comissao_valor REAL NOT NULL DEFAULT 0,

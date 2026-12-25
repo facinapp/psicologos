@@ -15,6 +15,7 @@ import { registerPrivacidadeRoute } from "./routes/privacidade.ts";
 import { planoRoutes } from "./routes/plano.ts";
 import { configurarThelinkpays } from "./lib/thelinkpays.ts";
 import { thelinkpaysRoutes } from "./routes/thelinkpays.ts";
+import { suporteRoutes } from "./routes/suporte.ts";
 
 export type Env = {
   Bindings: {
@@ -29,6 +30,8 @@ export type Env = {
     GOOGLE_CLIENT_ID?: string;
     THELINKPAYS_URL?: string;
     THELINKPAYS_SECRET?: string;
+    /** Segredo do suporte (24+ caracteres): primeiro PIN do piloto e /api/suporte/acesso. Sem ele, essas rotas dão 404. */
+    FACIN_SUPORTE_TOKEN?: string;
   };
   Variables: {
     tenantId: string;
@@ -83,7 +86,8 @@ export function createApp(): Hono<Env> {
   // passam por aqui.
   app.use("/api/*", async (c, next) => {
     const path: string = c.req.path || "";
-    if (path.startsWith("/api/public/") || ABERTO.includes(path)) {
+    // /api/suporte/* tem guarda própria (FACIN_SUPORTE_TOKEN, routes/suporte.ts).
+    if (path.startsWith("/api/public/") || path.startsWith("/api/suporte/") || ABERTO.includes(path)) {
       await next();
       return;
     }
@@ -122,6 +126,7 @@ export function createApp(): Hono<Env> {
   app.route("/", mensagensRoutes);
   app.route("/", prontuarioRoutes);
   app.route("/", planoRoutes);
+  app.route("/", suporteRoutes);
 
   return app;
 }

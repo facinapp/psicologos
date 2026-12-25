@@ -1,9 +1,10 @@
 /**
- * Termo de consentimento pelo próprio paciente — /termo?codigo=SES-N-XXXXXX.
+ * Termo de consentimento pelo próprio paciente — /termo?codigo=SES-N-XXXXXXX&chave=...
  *
- * Para a sessão marcada pelo consultório (que nasce com o termo pendente):
- * o paciente informa o telefone, marca o termo (nunca vem marcado) e
- * confirma. O servidor grava a data e a hora do aceite.
+ * Para a sessão com o termo pendente: o consultório manda o link (com a
+ * chave do termo, que só o painel mostra) para o WhatsApp do paciente; ele
+ * informa o telefone, marca o termo (nunca vem marcado) e confirma. O
+ * servidor grava a data e a hora do aceite.
  */
 import { useState } from "preact/hooks";
 import { api } from "../api";
@@ -12,6 +13,7 @@ export function Termo() {
   const params = new URLSearchParams(window.location.search);
   const tenant = params.get("tenant") ?? "";
   const [codigo, setCodigo] = useState((params.get("codigo") ?? "").toUpperCase());
+  const chave = params.get("chave") ?? "";
   const [telefone, setTelefone] = useState("");
   const [termo, setTermo] = useState(false);
   const [erro, setErro] = useState("");
@@ -24,7 +26,7 @@ export function Termo() {
     setCarregando(true);
     try {
       await api("POST", `/api/public/agendamentos/${encodeURIComponent(codigo.trim())}/termo${qs}`, {
-        telefone, termo_aceito: termo,
+        telefone, termo_aceito: termo, chave,
       });
       setOk(true);
     } catch (e) {
@@ -45,7 +47,7 @@ export function Termo() {
             O consultório marcou uma sessão para você. Confirme com o código do agendamento e o seu telefone.
           </p>
           <label class="label" htmlFor="termo-codigo">Código do agendamento</label>
-          <input id="termo-codigo" class="field" value={codigo} placeholder="SES-123-ABC234"
+          <input id="termo-codigo" class="field" value={codigo} placeholder="SES-123-ABC2345"
             onInput={(e) => setCodigo((e.target as HTMLInputElement).value.toUpperCase())} />
           <div style={{ marginTop: 12 }}>
             <label class="label" htmlFor="termo-tel">Telefone com DDD</label>

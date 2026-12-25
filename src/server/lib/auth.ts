@@ -25,6 +25,16 @@ export interface OwnerClaims {
 
 export { isValidPin };
 
+/**
+ * PIN NOVO: de 6 a 8 dígitos. O PIN é login completo do painel (prontuário
+ * incluso) só com o endereço público; com 4 dígitos, 10 mil tentativas
+ * cabem em poucas semanas mesmo com o limite. PIN antigo de 4 ou 5 dígitos
+ * continua entrando (`isValidPin` no login).
+ */
+export function isValidPinNovo(pin: string): boolean {
+  return isValidPin(pin) && /^\d{6,8}$/.test(pin);
+}
+
 interface OwnerAuthRow {
   pin_hash: string;
   jwt_secret: string;
@@ -71,7 +81,7 @@ export async function setupOwnerPin(
   if (!(await podeCriarPrimeiroPin(tenant))) {
     return { ok: false, status: 404, error: "Consultório não encontrado. Para criar o seu, faça o cadastro com e-mail e senha." };
   }
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
   const res = await run(
     "INSERT OR IGNORE INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, ?, ?)",
     [tenant, await hashPin(pin), generateJwtSecret()],
@@ -139,7 +149,7 @@ export async function criarPinDaConta(
   tenant: string,
   pin: string,
 ): Promise<{ ok: boolean; status?: 400 | 409; error?: string }> {
-  if (!isValidPin(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 4 a 8 dígitos." };
+  if (!isValidPinNovo(pin)) return { ok: false, status: 400, error: "PIN inválido. Use de 6 a 8 dígitos." };
   const res = await run(
     "UPDATE owner_auth SET pin_hash = ?, updated_at = datetime('now') WHERE tenant_id = ? AND pin_hash = ''",
     [await hashPin(pin), tenant],

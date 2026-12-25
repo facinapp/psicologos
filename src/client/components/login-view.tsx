@@ -34,7 +34,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
       const msg = (e as Error).message;
       if (msg.includes("Nenhum PIN criado")) {
         setCriarPin(true);
-        setErro("Crie o PIN de acesso do painel, de 4 a 8 dígitos. Só a primeira vez.");
+        setErro("Crie o PIN de acesso do painel, de 6 a 8 dígitos. Só a primeira vez.");
       } else {
         setErro(msg);
       }
@@ -107,7 +107,7 @@ export function LoginView(props: { onLogin: (tenant: string) => void }) {
       {modo === "pin" && (
         <div>
           <p style={{ color: "#57534C", margin: "0 0 12px", fontSize: 14 }}>
-            O PIN é o acesso rápido deste consultório, de 4 a 8 números.
+            O PIN é o acesso rápido deste consultório, de 6 a 8 números.
           </p>
           <label class="label" htmlFor="pin">{criarPin ? "Crie o PIN de acesso" : "PIN de acesso"}</label>
           <input

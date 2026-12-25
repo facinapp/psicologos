@@ -107,10 +107,10 @@ test("setup: PIN de outro consultório dá 404; consultório cadastrado sem toke
   const piloto = await req("POST", "/api/owner/setup", { pin: "1234" });
   assert.equal(piloto.status, 404);
   // Logado na conta, o dono cria o PIN dele (uma vez).
-  const doDono = await req("POST", "/api/owner/setup", { pin: "8642" }, vitima.auth);
+  const doDono = await req("POST", "/api/owner/setup", { pin: "864213" }, vitima.auth);
   assert.equal(doDono.status, 200, JSON.stringify(doDono.body));
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "1111" }, vitima.auth)).status, 409);
-  assert.equal((await req("POST", "/api/owner/login", { pin: "8642" }, { "x-facin-tenant": vitima.tenant })).status, 200);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "111111" }, vitima.auth)).status, 409);
+  assert.equal((await req("POST", "/api/owner/login", { pin: "864213" }, { "x-facin-tenant": vitima.tenant })).status, 200);
 });
 
 test("guarda: sem token é 401 mesmo sem PIN; token de outro consultório também; Access e PIN global não abrem", async () => {
@@ -138,12 +138,12 @@ test("guarda: sem token é 401 mesmo sem PIN; token de outro consultório també
 
 test("limite: 5 PINs errados bloqueiam o 6º, até o certo; senha e cadastro também", async () => {
   const { req } = setup();
-  assert.equal((await req("POST", "/api/owner/setup", { pin: "2468" })).status, 200);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246802" })).status, 200);
   for (let i = 0; i < 5; i++) {
     const r = await req("POST", "/api/owner/login", { pin: "1111" }, { "cf-connecting-ip": "203.0.113.9" });
     assert.equal(r.status, 401);
   }
-  const bloqueado = await req("POST", "/api/owner/login", { pin: "2468" }, { "cf-connecting-ip": "203.0.113.10" });
+  const bloqueado = await req("POST", "/api/owner/login", { pin: "246802" }, { "cf-connecting-ip": "203.0.113.10" });
   assert.equal(bloqueado.status, 429);
   assert.match(String(bloqueado.body.error), /tentativas|minuto/i);
 
@@ -500,9 +500,15 @@ test("endereço: troca uma vez só, leva TODAS as tabelas (prontuários e evolu�
   assert.equal((await req("PUT", `/api/owner/pacientes/${pacienteId}/prontuario`, { queixa_principal: "q" }, loja.auth)).status, 200);
   assert.equal((await req("POST", `/api/owner/pacientes/${pacienteId}/evolucoes`, { anotacao: "e" }, loja.auth)).status, 201);
   sqlite.prepare("INSERT INTO uso_mensal (tenant_id, mes, sessoes_concluidas) VALUES (?, '2026-12', 3)").run(loja.tenant);
-  // Linhas soltas do endereço novo (ex.: visita à vitrine com ?tenant=) não quebram a troca.
+  // Linhas soltas do endereço novo (plano grátis e uso do mês criados por
+  // uma visita à vitrine com ?tenant=) não quebram a troca.
   sqlite.prepare("INSERT INTO uso_mensal (tenant_id, mes, sessoes_concluidas) VALUES ('endereco-novo', '2026-12', 99)").run();
-  sqlite.prepare("INSERT INTO configuracoes (tenant_id, nome) VALUES ('endereco-novo', 'Fantasma')").run();
+  sqlite.prepare("INSERT INTO tenant_plano (tenant_id, plano) VALUES ('endereco-novo', 'gratis')").run();
+  // Qualquer outra linha (configurações, por exemplo) é de alguém: 409 e nada apagado.
+  sqlite.prepare("INSERT INTO configuracoes (tenant_id, nome) VALUES ('endereco-ocupado', 'Fantasma')").run();
+  const ocupado = await req("POST", "/api/auth/slug", { slug: "endereco-ocupado" }, loja.auth);
+  assert.equal(ocupado.status, 409);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) as n FROM configuracoes WHERE nome = 'Fantasma'").get() as { n: number }).n, 1);
 
   const semToken = await req("POST", "/api/auth/slug", { slug: "endereco-novo" }, { "x-facin-tenant": loja.tenant });
   assert.equal(semToken.status, 401);
@@ -518,7 +524,6 @@ test("endereço: troca uma vez só, leva TODAS as tabelas (prontuários e evolu�
   }
   const uso = sqlite.prepare("SELECT sessoes_concluidas FROM uso_mensal WHERE tenant_id = 'endereco-novo'").get() as { sessoes_concluidas: number };
   assert.equal(uso.sessoes_concluidas, 3);
-  assert.equal((sqlite.prepare("SELECT COUNT(*) as n FROM configuracoes WHERE nome = 'Fantasma'").get() as { n: number }).n, 0);
   const novoAuth = { authorization: `Bearer ${troca.body.token}`, "x-facin-tenant": "endereco-novo" };
   const pront = await req("GET", `/api/owner/pacientes/${pacienteId}/prontuario`, undefined, novoAuth);
   assert.equal(pront.body.prontuario.queixa_principal, "q");
@@ -545,4 +550,104 @@ test("privacidade: o consultório é o controlador, o facin é o operador, e o t
   assert.match(PRIVACIDADE_HTML, /titular/i);
   assert.match(PRIVACIDADE_HTML, /mailto:/);
   assert.ok(!/só o psicólogo responsável e o dono do consultório veem/i.test(PRIVACIDADE_HTML), "promessa que o código não cumpre");
+});
+
+/* ---------- Rodada 2 (revisão independente) ---------- */
+
+/** Consultório antigo, do setup de PIN de antes do cadastro: tem acesso,
+ * paciente e prontuário, mas não tem linha em `tenants`. */
+function consultorioOrfao(sqlite: ReturnType<typeof setup>["sqlite"], slug = "consultorio-antigo") {
+  sqlite.prepare("INSERT INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES (?, 'hash-antigo', 'segredo-do-orfao')").run(slug);
+  const p = sqlite.prepare("INSERT INTO pacientes (tenant_id, name, phone) VALUES (?, 'Paciente Antigo', '81944440000')").run(slug);
+  sqlite.prepare("INSERT INTO prontuarios (tenant_id, paciente_id, queixa_principal) VALUES (?, ?, 'queixa antiga')").run(slug, Number(p.lastInsertRowid));
+  return slug;
+}
+
+function orfaoIntacto(sqlite: ReturnType<typeof setup>["sqlite"], slug: string) {
+  const auth = sqlite.prepare("SELECT jwt_secret, pin_hash FROM owner_auth WHERE tenant_id = ?").get(slug) as { jwt_secret: string; pin_hash: string } | undefined;
+  assert.equal(auth?.jwt_secret, "segredo-do-orfao", "o acesso do consultório antigo foi trocado");
+  assert.equal(auth?.pin_hash, "hash-antigo");
+  assert.equal((sqlite.prepare("SELECT COUNT(*) as n FROM pacientes WHERE tenant_id = ?").get(slug) as { n: number }).n, 1);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) as n FROM prontuarios WHERE tenant_id = ?").get(slug) as { n: number }).n, 1);
+}
+
+test("B1: troca de endereço para o slug de um consultório antigo (sem linha em tenants) dá 409 e não apaga nada", async () => {
+  const { req, sqlite } = setup();
+  const orfao = consultorioOrfao(sqlite);
+  const atacante = await criarConsultorio(req, "Consultório Atacante");
+  const r = await req("POST", "/api/auth/slug", { slug: orfao }, atacante.auth);
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(r.body.token, undefined);
+  orfaoIntacto(sqlite, orfao);
+  // O atacante continua no endereço dele e ainda pode trocar (não gastou a vez).
+  const t = sqlite.prepare("SELECT slug_trocado_em FROM tenants WHERE tenant_id = ?").get(atacante.tenant) as { slug_trocado_em: string };
+  assert.equal(t.slug_trocado_em, "");
+});
+
+test("B1: cadastro com o nome de um consultório antigo não recebe o endereço nem o segredo dele", async () => {
+  const { req, sqlite } = setup();
+  const orfao = consultorioOrfao(sqlite);
+  const r = await req("POST", "/api/auth/cadastro", {
+    email: "novo@consultorio.com", senha: "senha123", nome_psicologos: "Consultório Antigo",
+  });
+  assert.equal(r.status, 201, JSON.stringify(r.body));
+  assert.notEqual(r.body.tenant, orfao, "o cadastro novo ficou com o endereço do consultório antigo");
+  orfaoIntacto(sqlite, orfao);
+  // O token do cadastro novo não abre o consultório antigo.
+  const pacientes = await req("GET", "/api/owner/pacientes", undefined, {
+    authorization: `Bearer ${r.body.token}`, "x-facin-tenant": orfao,
+  });
+  assert.equal(pacientes.status, 401);
+});
+
+test("B1: a migração cria a linha em tenants para consultório antigo com acesso ou conta", () => {
+  const { sqlite } = setup();
+  consultorioOrfao(sqlite, "orfao-pin");
+  sqlite.prepare("INSERT INTO tenant_contas (tenant_id, email, nome, senha_hash, google_sub) VALUES ('orfao-conta', 'o@x.com', 'O', 'h', '')").run();
+  sqlite.prepare("INSERT INTO owner_auth (tenant_id, pin_hash, jwt_secret) VALUES ('default', 'h', 's')").run();
+  const here = dirname(fileURLToPath(import.meta.url));
+  const sql = readFileSync(join(here, "migrations", "005-seguranca.sql"), "utf-8");
+  for (const linha of sql.split("\n").filter((l) => l.startsWith("INSERT OR IGNORE INTO tenants"))) sqlite.exec(linha);
+  const ids = (sqlite.prepare("SELECT tenant_id FROM tenants ORDER BY tenant_id").all() as Array<{ tenant_id: string }>).map((r) => r.tenant_id);
+  assert.deepEqual(ids, ["orfao-conta", "orfao-pin"]);
+});
+
+test("limite: 30 PINs errados em paralelo, no máximo 5 passam do limite", async () => {
+  const { req } = setup();
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "246802" })).status, 200);
+  const respostas = await Promise.all(Array.from({ length: 30 }, (_, i) =>
+    req("POST", "/api/owner/login", { pin: String(100000 + i) }, { "cf-connecting-ip": `203.0.113.${i + 1}` })));
+  const naoBarrados = respostas.filter((r) => r.status !== 429).length;
+  assert.ok(naoBarrados <= 5, `${naoBarrados} tentativas passaram`);
+  // Bloqueio crescente: o PIN certo também espera.
+  assert.equal((await req("POST", "/api/owner/login", { pin: "246802" })).status, 429);
+});
+
+test("pin: PIN novo precisa de 6 dígitos; o status público não diz quem tem PIN", async () => {
+  const { req } = setup();
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "1234" })).status, 400);
+  assert.equal((await req("POST", "/api/owner/setup", { pin: "123456" })).status, 200);
+  const status = await req("GET", "/api/owner/status");
+  assert.equal(status.body.hasPin, undefined);
+});
+
+test("google: e-mail cadastrado com senha por outra pessoa não entra nem liga pelo Google (409)", async (t) => {
+  const original = globalThis.fetch;
+  const clientId = "cliente.apps.googleusercontent.com";
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    aud: clientId, iss: "accounts.google.com", email_verified: "true",
+    exp: String(Math.floor(Date.now() / 1000) + 600), email: "vitima@gmail.com", sub: "google-da-vitima", name: "Vítima",
+  }), { status: 200 })) as typeof fetch;
+  t.after(() => { globalThis.fetch = original; });
+  const { req, sqlite } = setup({ GOOGLE_CLIENT_ID: clientId });
+  // O atacante cadastra o e-mail da vítima com uma senha dele (sem confirmação de e-mail).
+  const atacante = await req("POST", "/api/auth/cadastro", {
+    email: "vitima@gmail.com", senha: "senha-do-atacante", nome_psicologos: "Consultório Armadilha",
+  });
+  assert.equal(atacante.status, 201);
+  const r = await req("POST", "/api/auth/google", { id_token: "token-valido" });
+  assert.equal(r.status, 409, JSON.stringify(r.body));
+  assert.equal(r.body.token, undefined);
+  const conta = sqlite.prepare("SELECT google_sub FROM tenant_contas WHERE email = 'vitima@gmail.com'").get() as { google_sub: string };
+  assert.equal(conta.google_sub, "", "o Google da vítima foi ligado à conta do atacante");
 });

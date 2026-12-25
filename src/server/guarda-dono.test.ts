@@ -52,17 +52,17 @@ test("guarda: token da conta abre a rota do dono só no próprio tenant; PIN só
   // Sem a conta logada, ninguém cria o PIN de um consultório cadastrado.
   const pinSemConta = await req("/api/owner/setup", {
     method: "POST",
-    body: JSON.stringify({ pin: "2468" }),
+    body: JSON.stringify({ pin: "246802" }),
   }, { "x-facin-tenant": tenant });
   assert.equal(pinSemConta.res.status, 401);
   const pinCriado = await req("/api/owner/setup", {
     method: "POST",
-    body: JSON.stringify({ pin: "2468" }),
+    body: JSON.stringify({ pin: "246802" }),
   }, dono);
   assert.equal(pinCriado.res.status, 200);
   const pin = await req("/api/owner/login", {
     method: "POST",
-    body: JSON.stringify({ pin: "2468" }),
+    body: JSON.stringify({ pin: "246802" }),
   }, { "x-facin-tenant": tenant });
   assert.equal(pin.res.status, 200);
   const comPin = await req("/api/owner/me", undefined, {

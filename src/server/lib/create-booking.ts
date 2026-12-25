@@ -8,7 +8,13 @@
  * Resolve o paciente pelo telefone (cria quando não
  * existe). Verifica capacidade da sessão: horário ocupado -> lista de espera.
  * Resolve o pagamento da sessão, nesta ordem: crédito de pacote válido ->
- * assinatura ativa com sessões no mês -> avulso (preço da sessão). Sinal via
+ * assinatura ativa com sessões no mês -> avulso (preço da sessão). Crédito de
+ * pacote ou assinatura só sai sozinho pelo painel: pela agenda pública, quem
+ * digita o telefone de um paciente gastaria o crédito dele e descobriria que
+ * ele tem pacote. Lá todo agendamento é avulso, e o consultório aplica o
+ * crédito depois (`usarCredito`). Pelo mesmo motivo, paciente já cadastrado
+ * que agenda pela agenda pública fica com o termo pendente (o aceite seria
+ * de quem digitou o telefone, não necessariamente dele). Sinal via
  * Pix conforme as configurações, na chave Pix do próprio consultório (sem
  * chave, o agendamento segue com sinal_status=isento). FACIN_PIX_* do Worker
  * só vale para o tenant piloto.
@@ -169,6 +175,7 @@ export async function createBooking(
     "SELECT id, name, assinante FROM pacientes WHERE tenant_id = ? AND phone = ?",
     [tenant, telefone],
   );
+  const pacienteJaCadastrado = paciente !== null;
   if (!paciente) {
     const res = await run(
       "INSERT INTO pacientes (tenant_id, name, email, phone) VALUES (?, ?, ?, ?)",
@@ -189,7 +196,7 @@ export async function createBooking(
   let creditoOrigem = "avulso";
   let total = sessao.price;
   let pacoteUsado: { id: number; creditos_restantes: number } | null = null;
-  if (!listaEspera) {
+  if (!listaEspera && peloPainel) {
     pacoteUsado = await pacoteComCredito(tenant, paciente.id, hojeISO);
     if (pacoteUsado) {
       creditoOrigem = "pacote";
@@ -213,13 +220,16 @@ export async function createBooking(
   }
   const sinalStatus = sinalValor <= 0 ? "isento" : pixPayload ? "pendente" : "isento";
 
+  // Termo da agenda pública só vale para paciente novo: num telefone já
+  // cadastrado, o aceite fica pendente até o paciente aceitar pelo link.
+  const termoGravado = termoAceito && !pacienteJaCadastrado;
   const identifier = await nextBookingIdentifier();
   const status = listaEspera ? "lista_espera" : "agendado";
   const res = await run(
     `INSERT INTO agendamentos (tenant_id, identifier, paciente_id, sessao_id, psicologo_id, scheduled_date, start_time, end_time, status, origem, observacoes, termo_aceito, termo_aceito_em, total, credito_origem, sinal_valor, sinal_status, sinal_pix)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') ELSE '' END, ?, ?, ?, ?, ?)`,
     [tenant, identifier, paciente.id, sessao.id, psicologo.id, input.data, input.hora, fimHora, status,
-     input.origem ?? "agendamento_publico", (input.observacoes ?? "").trim(), termoAceito ? 1 : 0, termoAceito ? 1 : 0,
+     input.origem ?? "agendamento_publico", (input.observacoes ?? "").trim(), termoGravado ? 1 : 0, termoGravado ? 1 : 0,
      total, creditoOrigem,
      sinalValor, sinalStatus, sinalPix],
   );
@@ -242,6 +252,48 @@ export async function createBooking(
     sinalPix,
     pixPayload,
   };
+}
+
+/**
+ * O consultório aplica o crédito de pacote ou assinatura do paciente a um
+ * agendamento avulso (feito pela agenda pública). Gasta 1 crédito do pacote
+ * mais antigo válido ou conta na assinatura do mês; o total vira 0 e um sinal
+ * ainda pendente deixa de ser cobrado.
+ */
+export async function usarCredito(
+  tenant: string, bookingId: number, agora: Date = new Date(),
+): Promise<{ ok: true; creditoOrigem: "pacote" | "assinatura" } | { ok: false; error: string }> {
+  const booking = await get<{ id: number; status: string; credito_origem: string; paciente_id: number; scheduled_date: string; sinal_status: string }>(
+    "SELECT id, status, credito_origem, paciente_id, scheduled_date, sinal_status FROM agendamentos WHERE id = ? AND tenant_id = ?",
+    [bookingId, tenant],
+  );
+  if (!booking) return { ok: false, error: "Agendamento não encontrado." };
+  if (booking.status !== "agendado" && booking.status !== "confirmado") {
+    return { ok: false, error: "Só dá para usar crédito em agendamento ativo." };
+  }
+  if (booking.credito_origem !== "avulso") return { ok: false, error: "Este agendamento já usa crédito." };
+  const sinal = booking.sinal_status === "pendente" ? ", sinal_status = 'isento', sinal_valor = 0, sinal_pix = ''" : "";
+  const pacote = await pacoteComCredito(tenant, booking.paciente_id, agora.toISOString().slice(0, 10));
+  if (pacote) {
+    const gasto = await run(
+      "UPDATE pacotes_pacientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
+      [pacote.id, tenant],
+    );
+    if (gasto.changes) {
+      await run(
+        `UPDATE agendamentos SET credito_origem = 'pacote', total = 0${sinal}, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?`,
+        [booking.id, tenant],
+      );
+      return { ok: true, creditoOrigem: "pacote" };
+    }
+  }
+  const assinatura = await assinaturaComSessões(tenant, booking.paciente_id, mesDe(booking.scheduled_date));
+  if (!assinatura) return { ok: false, error: "O paciente não tem pacote nem assinatura com sessões disponíveis." };
+  await run(
+    `UPDATE agendamentos SET credito_origem = 'assinatura', total = 0${sinal}, updated_at = datetime('now') WHERE id = ? AND tenant_id = ?`,
+    [booking.id, tenant],
+  );
+  return { ok: true, creditoOrigem: "assinatura" };
 }
 
 /** Cancela um agendamento e devolve o crédito (pacote ou assinatura). */

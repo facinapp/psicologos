@@ -1,5 +1,11 @@
 /**
- * Identificadores de agendamento — `SES-N` (SES-1, SES-2, ...).
+ * Identificadores de agendamento — `SES-N-XXXXXX` (SES-1-K7QF9A, ...).
+ *
+ * O número é só rótulo e ordem. O sufixo de 6 caracteres aleatórios (~30
+ * bits) é o que faz do código um segredo: com `SES-N` puro, quem sabia o
+ * telefone de alguém percorria N = 1, 2, 3... e via, cancelava e remarcava a
+ * sessão de terapia dessa pessoa. Códigos antigos (sem sufixo) continuam
+ * valendo, sob o limite de consultas das rotas públicas.
  *
  * O número vem de um contador ÚNICO do D1 (`_meta.booking_counter`),
  * incrementado numa instrução só (UPDATE ... RETURNING), sem corrida entre
@@ -43,5 +49,14 @@ export async function nextBookingIdentifier(): Promise<string> {
   const next = parseInt(row?.value ?? "", 10);
   if (!Number.isFinite(next)) throw new Error("Contador de agendamentos indisponível.");
   const prefix = await get<{ value: string }>("SELECT value FROM _meta WHERE key = 'booking_prefix'");
-  return `${prefix?.value || "SES"}-${next}`;
+  return `${prefix?.value || "SES"}-${next}-${sufixoAleatorio()}`;
+}
+
+/** Sem 0/O, 1/I/L: o paciente lê o código no WhatsApp e digita. */
+const ALFABETO = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
+
+function sufixoAleatorio(tamanho = 6): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(tamanho));
+  // 31 símbolos: o viés de módulo (256 % 31) é desprezível para um segredo de 30 bits sob limite de tentativas.
+  return Array.from(bytes, (b) => ALFABETO[b % ALFABETO.length]).join("");
 }

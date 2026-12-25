@@ -51,6 +51,19 @@ export function AgendaView() {
     }
   }
 
+  // A agenda pública nunca gasta pacote ou assinatura sozinha: o consultório aplica aqui.
+  async function usarCredito(id: number) {
+    setAviso("");
+    try {
+      await api("POST", `/api/owner/agendamentos/${id}/usar-credito`, {});
+      setModo("lista");
+      setAtual(null);
+      await rec.recarregar();
+    } catch (e) {
+      setAviso((e as Error).message);
+    }
+  }
+
   async function mudarStatus(id: number, status: string) {
     setAviso("");
     try {
@@ -185,6 +198,9 @@ export function AgendaView() {
                 </select>
                 <button type="button" class="btn-primary" onClick={() => mudarStatus(atual.id, "concluido")}>Concluir sessão</button>
               </>
+            )}
+            {(atual.status === "agendado" || atual.status === "confirmado") && atual.credito_origem === "avulso" && (
+              <button type="button" class="btn-secondary" onClick={() => usarCredito(atual.id)}>Usar crédito do pacote ou da assinatura</button>
             )}
             {(atual.status === "agendado" || atual.status === "confirmado" || atual.status === "lista_espera") && (
               <button type="button" class="btn-secondary" onClick={() => mudarStatus(atual.id, "cancelado")}>Cancelar sessão</button>

@@ -65,7 +65,7 @@ test("API: agendamento público cria SES-N com termo e código", async () => {
   const { req } = setup();
   const { res, body } = await req("/api/public/agendamentos", { method: "POST", body: BOOKING() });
   assert.equal(res.status, 201);
-  assert.equal(body.identifier, "SES-1");
+  assert.match(body.identifier, /^SES-1-[2-9A-HJKMNP-Z]{6}$/);
   assert.equal(body.booking.status, "agendado");
   assert.equal(body.total, 150);
   assert.equal(body.booking.start_time, "08:00");
@@ -73,9 +73,12 @@ test("API: agendamento público cria SES-N com termo e código", async () => {
   assert.equal(body.sinal_valor, 0);
   assert.equal(body.pix_payload, "");
   assert.equal(body.credito_origem, "avulso");
-  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-8888&codigo=SES-1");
+  const meus = await req(`/api/public/meus-agendamentos?telefone=(81) 99999-8888&codigo=${body.identifier.toLowerCase()}`);
   assert.equal(meus.body.agendamentos.length, 1);
-  assert.equal(meus.body.agendamentos[0].identifier, "SES-1");
+  assert.equal(meus.body.agendamentos[0].identifier, body.identifier);
+  // Só o número (SES-1) não acha mais o agendamento: o sufixo aleatório é o segredo.
+  const soNumero = await req("/api/public/meus-agendamentos?telefone=(81) 99999-8888&codigo=SES-1");
+  assert.deepEqual(soNumero.body.agendamentos, []);
 });
 
 test("API: agendamento rejeita telefone sem DDD, termo não aceito e domingo fechado", async () => {
@@ -122,16 +125,16 @@ test("API: capacidade 1:1 — 2ª reserva no mesmo horário cai na lista de espe
   const segunda = await req("/api/public/agendamentos", { method: "POST", body: payload(2) });
   assert.equal(segunda.res.status, 201);
   assert.equal(segunda.body.lista_espera, true);
-  assert.equal(segunda.body.identifier, "SES-2");
+  assert.match(segunda.body.identifier, /^SES-2-/);
   // Cancelar a 1ª promove a 2ª.
-  const cancel = await req("/api/public/agendamentos/SES-1/cancelar", {
+  const cancel = await req(`/api/public/agendamentos/${primeira.body.identifier}/cancelar`, {
     method: "POST", body: JSON.stringify({ telefone: "(81) 99999-0001" }),
   });
   assert.equal(cancel.res.status, 200);
   const lista = await req(`/api/owner/agendamentos?data=${date}`);
-  const promovida = lista.body.agendamentos.find((b: any) => b.identifier === "SES-2");
+  const promovida = lista.body.agendamentos.find((b: any) => b.identifier === segunda.body.identifier);
   assert.equal(promovida.status, "agendado");
-  const cancelada = lista.body.agendamentos.find((b: any) => b.identifier === "SES-1");
+  const cancelada = lista.body.agendamentos.find((b: any) => b.identifier === primeira.body.identifier);
   assert.equal(cancelada.status, "cancelado");
 });
 

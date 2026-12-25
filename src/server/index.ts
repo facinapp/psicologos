@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { bindDatabase, d1Database, type Database } from "./db.ts";
+import { bindDatabase, d1Database, get, type Database } from "./db.ts";
 import { ensureSeeded } from "./seed.ts";
 import { resolveTenantId, DEFAULT_TENANT } from "./lib/tenancy.ts";
 import { requireOwner, requireOwnerStrict, parseOwnerToken } from "./lib/auth.ts";
@@ -95,6 +95,18 @@ export function createApp(): Hono<Env> {
     }
     const owner = await requireOwner(c as never);
     if (!owner) return c.json({ error: "Login necessário." }, 401);
+    await next();
+  });
+
+  // Rota pública de consultório que não existe (sem linha em `tenants` e sem
+  // ser o piloto) dá 404 antes de ler plano, uso ou thelinkpays e antes de
+  // criar qualquer linha: ?tenant=qualquer-coisa não semeia dado solto.
+  app.use("/api/public/*", async (c, next) => {
+    const tenant = c.get("tenantId");
+    const piloto = tenant === DEFAULT_TENANT || tenant === c.env?.FACIN_TENANT_ID;
+    if (!piloto && !(await get("SELECT 1 AS x FROM tenants WHERE tenant_id = ?", [tenant]))) {
+      return c.json({ error: "Consultório não encontrado." }, 404);
+    }
     await next();
   });
 

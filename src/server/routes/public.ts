@@ -7,10 +7,18 @@
  *
  * Dado clínico (prontuário, evolução), observações, telefone, valores e
  * nome de paciente NUNCA saem por aqui: quem sabe o telefone E o código do
- * agendamento vê só data, hora, sessão, psicólogo e status
- * (`agendamentoPublico`). Cancelar, remarcar e aceitar o termo pedem os dois.
+ * agendamento vê só data, hora, psicólogo e status (`agendamentoPublico`).
+ * Cancelar, remarcar e aceitar o termo pedem os dois. O tipo de sessão
+ * ("Terapia de Casal") só volta na resposta do próprio agendamento, para
+ * quem acabou de escolher; a consulta por código não o repete.
+ *
+ * Limites (core/limite.ts, `tentar`): agendar, 10 por hora por IP em cada
+ * consultório (LIMITE_PUBLICO); consultar, aceitar o termo, cancelar e
+ * remarcar, 10 em 15 min por IP e por telefone (LIMITE_CONSULTA). O código
+ * novo tem sufixo aleatório (lib/identifiers.ts), então não dá para
+ * percorrer SES-1, SES-2... com o telefone de alguém.
  */
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
 import { getSettings, horarioDoDia, isFolga, nomeDaLoja, pixDaLoja } from "../lib/settings.ts";
@@ -20,11 +28,12 @@ import { carregarAgendamentoFila, gerarFilaParaAgendamento, limparFilaPendente }
 import { digitsOnly, isValidPhoneBR, isValidDateBR, isValidTimeBR, minutesToTime } from "../../shared/format.ts";
 import { ensureSeeded } from "../seed.ts";
 import { instante, visaoPlano } from "../lib/plano.ts";
+import { LIMITE_CONSULTA, LIMITE_PUBLICO, ipDoPedido, tentar, mensagemBloqueio } from "../core/limite.ts";
 
 export const publicRoutes = new Hono();
 
 /** O que uma rota aberta pode mostrar de um agendamento: código, data, hora,
- * sessão, psicólogo, status e se o termo já foi aceito. Nada de
+ * psicólogo, status e se o termo já foi aceito. Nada de tipo de sessão,
  * observações, prontuário, telefone, nome ou valores do paciente. */
 export function agendamentoPublico(b: BookingRow | null) {
   if (!b) return null;
@@ -35,14 +44,26 @@ export function agendamentoPublico(b: BookingRow | null) {
     start_time: String(r.start_time ?? ""),
     end_time: String(r.end_time ?? ""),
     status: String(r.status ?? ""),
-    sessao_name: String(r.sessao_name ?? ""),
     psicologo_name: String(r.psicologo_name ?? ""),
     termo_aceito: Number(r.termo_aceito ?? 0) === 1,
   };
 }
 
+/**
+ * Conta a consulta (por IP e por telefone) ANTES de conferir o código.
+ * Devolve a resposta 429 quando passou do limite, ou null para seguir.
+ */
+async function limiteDeConsulta(c: Context, tenant: string, telefone: string) {
+  const espera = await tentar([
+    [`consulta:${ipDoPedido(c)}`, LIMITE_CONSULTA],
+    [`consulta-tel:${tenant}:${telefone}`, LIMITE_CONSULTA],
+  ]);
+  return espera > 0 ? c.json({ error: mensagemBloqueio(espera) }, 429) : null;
+}
+
 /** O agendamento só é do pedido quando o código E o telefone batem. */
 async function agendamentoDoPaciente(tenant: string, identifier: string, telefone: string): Promise<BookingRow | null> {
+  identifier = identifier.trim().toUpperCase();
   if (!identifier || !isValidPhoneBR(telefone)) return null;
   const booking = await getBookingByIdentifier(tenant, identifier);
   if (!booking || booking.paciente_phone !== telefone) return null;
@@ -163,6 +184,10 @@ publicRoutes.get("/api/public/disponibilidade", async (c) => {
 publicRoutes.post("/api/public/agendamentos", async (c) => {
   await ensureSeeded();
   const tenant = tenantId(c);
+  // Por IP em cada consultório, sem teto global por consultório (que deixaria
+  // qualquer um de fora travar a agenda de um consultório).
+  const espera = await tentar([[`pub:${tenant}:${ipDoPedido(c)}`, LIMITE_PUBLICO]]);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const body = await c.req.json().catch(() => null) as {
     nome?: string; telefone?: string; email?: string; sessao_id?: number;
     psicologo_id?: number; data?: string; hora?: string; observacoes?: string;
@@ -216,12 +241,15 @@ publicRoutes.post("/api/public/agendamentos", async (c) => {
     mostrar_marca: plano.mostrar_marca,
     marca: plano.mostrar_marca ? plano.marca : "",
     lista_espera: result.listaEspera,
+    // Sempre "avulso" pela agenda pública (o crédito é aplicado pelo
+    // consultório): a resposta não diz se o telefone tem pacote.
     credito_origem: result.creditoOrigem,
     total: result.total,
     sinal_valor: result.sinalValor,
     sinal_pix: result.sinalPix ?? "",
     pix_payload: result.pixPayload ?? "",
-    booking: agendamentoPublico(booking),
+    // Só aqui volta o tipo de sessão: quem agendou acabou de escolher.
+    booking: booking ? { ...agendamentoPublico(booking), sessao_name: booking.sessao_name } : null,
   }, 201);
 });
 
@@ -234,6 +262,8 @@ publicRoutes.get("/api/public/meus-agendamentos", async (c) => {
   const codigo = String(c.req.query("codigo") ?? "").trim().toUpperCase();
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
   if (!codigo) return c.json({ error: "Informe o código do agendamento." }, 400);
+  const barrado = await limiteDeConsulta(c, tenant, telefone);
+  if (barrado) return barrado;
   const booking = await agendamentoDoPaciente(tenant, codigo, telefone);
   if (!booking) return c.json({ agendamentos: [] });
   return c.json({ agendamentos: [agendamentoPublico(booking)] });
@@ -251,6 +281,8 @@ publicRoutes.post("/api/public/agendamentos/:id/termo", async (c) => {
   const telefone = digitsOnly(body?.telefone ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
   if (body?.termo_aceito !== true) return c.json({ error: "Marque o termo de consentimento para aceitar." }, 400);
+  const barrado = await limiteDeConsulta(c, tenant, telefone);
+  if (barrado) return barrado;
   const booking = await agendamentoDoPaciente(tenant, c.req.param("id"), telefone);
   if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
   await run(
@@ -268,10 +300,10 @@ publicRoutes.post("/api/public/agendamentos/:id/cancelar", async (c) => {
   const body = await c.req.json().catch(() => null) as { telefone?: string } | null;
   const telefone = digitsOnly(body?.telefone ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
-  const booking = await getBookingByIdentifier(tenant, identifier);
-  if (!booking || booking.paciente_phone !== telefone) {
-    return c.json({ error: "Agendamento não encontrado." }, 404);
-  }
+  const barrado = await limiteDeConsulta(c, tenant, telefone);
+  if (barrado) return barrado;
+  const booking = await agendamentoDoPaciente(tenant, identifier, telefone);
+  if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
   if (booking.status === "concluido" || booking.status === "cancelado") {
     return c.json({ error: "Este agendamento não pode ser cancelado." }, 400);
   }
@@ -290,10 +322,10 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   const telefone = digitsOnly(body?.telefone ?? "");
   if (!isValidPhoneBR(telefone)) return c.json({ error: "Informe o telefone com DDD." }, 400);
   if (!isValidDateBR(String(body?.data ?? ""))) return c.json({ error: "Data inválida." }, 400);
-  const booking = await getBookingByIdentifier(tenant, identifier);
-  if (!booking || booking.paciente_phone !== telefone) {
-    return c.json({ error: "Agendamento não encontrado." }, 404);
-  }
+  const barrado = await limiteDeConsulta(c, tenant, telefone);
+  if (barrado) return barrado;
+  const booking = await agendamentoDoPaciente(tenant, identifier, telefone);
+  if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
   if (booking.status === "concluido" || booking.status === "cancelado") {
     return c.json({ error: "Este agendamento não pode ser remarcado." }, 400);
   }
@@ -329,7 +361,7 @@ publicRoutes.post("/api/public/agendamentos/:id/remarcar", async (c) => {
   const apt = await carregarAgendamentoFila(tenant, booking.id);
   if (apt) await gerarFilaParaAgendamento(tenant, await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined), apt, settings.lembrete_janelas);
   await promoverListaEspera(tenant, old.sessao_id, old.psicologo_id, old.date, old.time);
-  const updated = await getBookingByIdentifier(tenant, identifier);
+  const updated = await getBookingByIdentifier(tenant, booking.identifier);
   return c.json({ ok: true, booking: agendamentoPublico(updated) });
 });
 

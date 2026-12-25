@@ -1,5 +1,5 @@
 /**
- * Termo de consentimento pelo próprio paciente — /termo?codigo=SES-N.
+ * Termo de consentimento pelo próprio paciente — /termo?codigo=SES-N-XXXXXX.
  *
  * Para a sessão marcada pelo consultório (que nasce com o termo pendente):
  * o paciente informa o telefone, marca o termo (nunca vem marcado) e
@@ -45,7 +45,7 @@ export function Termo() {
             O consultório marcou uma sessão para você. Confirme com o código do agendamento e o seu telefone.
           </p>
           <label class="label" htmlFor="termo-codigo">Código do agendamento</label>
-          <input id="termo-codigo" class="field" value={codigo} placeholder="SES-123"
+          <input id="termo-codigo" class="field" value={codigo} placeholder="SES-123-ABC234"
             onInput={(e) => setCodigo((e.target as HTMLInputElement).value.toUpperCase())} />
           <div style={{ marginTop: 12 }}>
             <label class="label" htmlFor="termo-tel">Telefone com DDD</label>

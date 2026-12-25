@@ -129,7 +129,7 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
   assert.equal(segunda.res.status, 403);
 });
 
-test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1 crédito", async () => {
+test("fase3: pacote dá crédito — a agenda pública não gasta sozinha; o consultório aplica, custa R$ 0 e gasta 1 crédito", async () => {
   const { req } = setup();
   const date = nextWorkday();
   const booked = await req("/api/public/agendamentos", {
@@ -154,10 +154,21 @@ test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1
     }),
   });
   assert.equal(comPacote.res.status, 201);
-  assert.equal(comPacote.body.credito_origem, "pacote");
-  assert.equal(comPacote.body.total, 0);
+  // Pela agenda pública, o crédito não sai sozinho (quem digita o telefone
+  // de outro paciente gastaria o pacote dele) e a resposta não diz que há pacote.
+  assert.equal(comPacote.body.credito_origem, "avulso");
+  assert.equal(comPacote.body.total, 150);
+  const antes = await req(`/api/owner/pacientes/${pacienteId}/pacotes`);
+  assert.equal(antes.body.pacotes[0].creditos_restantes, 4);
+  const usar = await req(`/api/owner/agendamentos/${agendamentoPorCodigo(comPacote.body.identifier).id}/usar-credito`, { method: "POST" });
+  assert.equal(usar.res.status, 200, JSON.stringify(usar.body));
+  assert.equal(usar.body.credito_origem, "pacote");
+  assert.equal(usar.body.booking.total, 0);
   const pacotes = await req(`/api/owner/pacientes/${pacienteId}/pacotes`);
   assert.equal(pacotes.body.pacotes[0].creditos_restantes, 3);
+  // Segunda vez no mesmo agendamento não gasta outro crédito.
+  const deNovo = await req(`/api/owner/agendamentos/${agendamentoPorCodigo(comPacote.body.identifier).id}/usar-credito`, { method: "POST" });
+  assert.equal(deNovo.res.status, 400);
   // Cancelar devolve o crédito.
   const cancel = await req(`/api/owner/agendamentos/${agendamentoPorCodigo(comPacote.body.identifier).id}/status`, {
     method: "PATCH", body: JSON.stringify({ status: "cancelado" }),
@@ -191,8 +202,11 @@ test("fase3: assinatura ativa cobre a sessao; pagamento mensal é registrado", a
     }),
   });
   assert.equal(comAssinatura.res.status, 201);
-  assert.equal(comAssinatura.body.credito_origem, "assinatura");
-  assert.equal(comAssinatura.body.total, 0);
+  assert.equal(comAssinatura.body.credito_origem, "avulso");
+  const usar = await req(`/api/owner/agendamentos/${agendamentoPorCodigo(comAssinatura.body.identifier).id}/usar-credito`, { method: "POST" });
+  assert.equal(usar.res.status, 200, JSON.stringify(usar.body));
+  assert.equal(usar.body.credito_origem, "assinatura");
+  assert.equal(usar.body.booking.total, 0);
   const pag = await req(`/api/owner/pacientes/${pacienteId}/assinatura-pagamento`, {
     method: "POST",
     body: JSON.stringify({ mes: date.slice(0, 7), valor: 260, forma_pagamento: "pix" }),

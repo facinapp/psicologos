@@ -44,6 +44,10 @@ function proximosHorarios(agora: Date, n: number): Array<{ data: string; hora: s
   return out;
 }
 
+// Cada sessão do teste vem de um IP diferente: a agenda pública aceita 10
+// agendamentos por hora por IP, e aqui o teste enche o mês de um consultório.
+let ipDoTeste = 0;
+
 async function concluirUma(
   req: Awaited<ReturnType<typeof setup>>["req"],
   slot: { data: string; hora: string },
@@ -57,7 +61,7 @@ async function concluirUma(
       nome: "Paciente do Mês", telefone, sessao_id: ids.sessao_id, psicologo_id: ids.psicologo_id,
       data: slot.data, hora: slot.hora, termo_aceito: true,
     }),
-  }, headers);
+  }, { ...headers, "cf-connecting-ip": `198.18.${Math.floor(++ipDoTeste / 250)}.${ipDoTeste % 250}` });
   assert.equal(criada.res.status, 201, JSON.stringify(criada.body));
   const id = agendamentoPorCodigo(criada.body.identifier).id as number;
   const conf = await req(`/api/owner/agendamentos/${id}/status`, {

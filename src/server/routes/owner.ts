@@ -12,7 +12,7 @@ import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
 import { LIMITE_CONTA, LIMITE_IP, ipDoPedido, tentar, limparTentativas, mensagemBloqueio } from "../core/limite.ts";
 import { getSettings, nomeDaLoja } from "../lib/settings.ts";
-import { createBooking, cancelBooking } from "../lib/create-booking.ts";
+import { createBooking, cancelBooking, usarCredito } from "../lib/create-booking.ts";
 import {
   getBooking, listBookingsForDate, caixaDoDia, resumoDoDia,
   canTransition, calcularComissao, promoverListaEspera,
@@ -223,6 +223,17 @@ ownerRoutes.patch("/api/owner/agendamentos/:id/status", async (c) => {
   }
   const updated = await getBooking(tenant, id);
   return c.json({ ok: true, booking: updated });
+});
+
+// A agenda pública nunca gasta crédito sozinha: o consultório aplica aqui o
+// pacote ou a assinatura do paciente.
+ownerRoutes.post("/api/owner/agendamentos/:id/usar-credito", async (c) => {
+  if (!(await guard(c))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c);
+  const id = Number(c.req.param("id"));
+  const result = await usarCredito(tenant, id, instante(c.env));
+  if (!result.ok) return c.json({ error: result.error }, result.error === "Agendamento não encontrado." ? 404 : 400);
+  return c.json({ ok: true, credito_origem: result.creditoOrigem, booking: await getBooking(tenant, id) });
 });
 
 ownerRoutes.post("/api/owner/agendamentos/:id/sinal-confirmado", async (c) => {

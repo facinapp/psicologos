@@ -651,3 +651,121 @@ test("google: e-mail cadastrado com senha por outra pessoa não entra nem liga p
   const conta = sqlite.prepare("SELECT google_sub FROM tenant_contas WHERE email = 'vitima@gmail.com'").get() as { google_sub: string };
   assert.equal(conta.google_sub, "", "o Google da vítima foi ligado à conta do atacante");
 });
+
+test("A1: o código não é sequencial; consultar, cancelar, remarcar e aceitar o termo têm limite por IP e por telefone", async () => {
+  const { req } = setup();
+  const loja = await criarConsultorio(req, "Consultório Enumeração");
+  const { sessao, psicologo } = await primeiros(req, loja.tenant);
+  const telefone = "81977776666";
+  const r = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Paciente Alvo", telefone, sessao_id: sessao, psicologo_id: psicologo,
+    data: proximoDiaUtil(), hora: "10:00", termo_aceito: true,
+  });
+  assert.equal(r.status, 201);
+  const codigo = r.body.identifier as string;
+  const numero = codigo.split("-").slice(0, 2).join("-");
+  assert.match(codigo, /^SES-\d+-[2-9A-HJKMNP-Z]{6}$/);
+
+  // Com o número certo e o telefone certo, sem o sufixo, nada aparece.
+  const ip = { "cf-connecting-ip": "203.0.113.77" };
+  const tentativa = await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=${numero}&tenant=${loja.tenant}`, undefined, ip);
+  assert.deepEqual(tentativa.body.agendamentos, []);
+  // A consulta certa não diz o tipo de sessão (dado de saúde), só data, hora, psicólogo e status.
+  const certa = await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=${codigo}&tenant=${loja.tenant}`, undefined, ip);
+  assert.equal(certa.body.agendamentos[0].identifier, codigo);
+  assert.equal(certa.body.agendamentos[0].sessao_name, undefined);
+  assert.ok(!JSON.stringify(certa.body).includes("Terapia"), "a consulta pública nomeou o tipo de terapia");
+
+  // Mesmo IP: a 11ª consulta em 15 min é barrada, nas quatro rotas juntas.
+  for (let k = 3; k <= 10; k++) {
+    const rota = k % 4;
+    const res = rota === 0
+      ? await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=SES-${k}&tenant=${loja.tenant}`, undefined, ip)
+      : rota === 1
+        ? await req("POST", `/api/public/agendamentos/SES-${k}/cancelar?tenant=${loja.tenant}`, { telefone }, ip)
+        : rota === 2
+          ? await req("POST", `/api/public/agendamentos/SES-${k}/termo?tenant=${loja.tenant}`, { telefone, termo_aceito: true }, ip)
+          : await req("POST", `/api/public/agendamentos/SES-${k}/remarcar?tenant=${loja.tenant}`, { telefone, data: proximoDiaUtil(2), hora: "11:00" }, ip);
+    assert.notEqual(res.status, 429, `tentativa ${k} barrada cedo demais`);
+  }
+  const barrada = await req("POST", `/api/public/agendamentos/${codigo}/cancelar?tenant=${loja.tenant}`, { telefone }, ip);
+  assert.equal(barrada.status, 429);
+
+  // De IPs diferentes, o mesmo telefone também para em 10 (contando as 10 acima).
+  const outroIp = await req("GET", `/api/public/meus-agendamentos?telefone=${telefone}&codigo=${codigo}&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "203.0.113.200" });
+  assert.equal(outroIp.status, 429);
+  // Outro telefone, outro IP: segue.
+  const livre = await req("GET", `/api/public/meus-agendamentos?telefone=81911112222&codigo=SES-1&tenant=${loja.tenant}`, undefined, { "cf-connecting-ip": "203.0.113.201" });
+  assert.equal(livre.status, 200);
+});
+
+test("B3: agendar pela agenda pública tem limite por IP e consultório; consultório que não existe dá 404 sem criar nada", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarConsultorio(req, "Consultório Lotado");
+  const outra = await criarConsultorio(req, "Consultório Vizinho");
+  const { sessao, psicologo } = await primeiros(req, loja.tenant);
+  const ip = { "cf-connecting-ip": "203.0.113.88" };
+  const agendar = (tenant: string, i: number) => req("POST", `/api/public/agendamentos?tenant=${tenant}`, {
+    nome: `Falso ${i}`, telefone: `8190000${String(i).padStart(4, "0")}`, sessao_id: sessao, psicologo_id: psicologo,
+    data: proximoDiaUtil(), hora: "14:00", termo_aceito: true,
+  }, ip);
+  for (let i = 1; i <= 10; i++) assert.equal((await agendar(loja.tenant, i)).status, 201, `agendamento ${i}`);
+  assert.equal((await agendar(loja.tenant, 11)).status, 429);
+  assert.equal((sqlite.prepare("SELECT COUNT(*) as n FROM pacientes WHERE tenant_id = ?").get(loja.tenant) as { n: number }).n, 10);
+  // O limite é por consultório: o mesmo IP agenda no vizinho (outro IP agenda na loja).
+  const viz = await primeiros(req, outra.tenant);
+  const noVizinho = await req("POST", `/api/public/agendamentos?tenant=${outra.tenant}`, {
+    nome: "Paciente Vizinho", telefone: "81933334444", sessao_id: viz.sessao, psicologo_id: viz.psicologo,
+    data: proximoDiaUtil(), hora: "14:00", termo_aceito: true,
+  }, ip);
+  assert.equal(noVizinho.status, 201);
+
+  for (const path of ["/api/public/consultorio", "/api/public/sessoes", "/api/public/agendamentos"]) {
+    const r = path === "/api/public/agendamentos"
+      ? await req("POST", `${path}?tenant=nao-existe`, { nome: "X Y", telefone: "81955556666", sessao_id: 1, psicologo_id: 1, data: proximoDiaUtil(), hora: "08:00", termo_aceito: true })
+      : await req("GET", `${path}?tenant=nao-existe`);
+    assert.equal(r.status, 404, path);
+  }
+  for (const tabela of TABELAS_DO_TENANT) {
+    const n = (sqlite.prepare(`SELECT COUNT(*) as n FROM ${tabela} WHERE tenant_id = 'nao-existe'`).get() as { n: number }).n;
+    assert.equal(n, 0, `${tabela} ganhou linha solta de um consultório que não existe`);
+  }
+});
+
+test("B4: agendar com o telefone de um paciente não gasta o pacote dele, não revela o pacote, não troca o nome e não aceita o termo por ele", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarConsultorio(req, "Consultório Pacote");
+  const { sessao, psicologo } = await primeiros(req, loja.tenant);
+  const telefone = "81922223333";
+  const primeira = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Paciente Real", telefone, sessao_id: sessao, psicologo_id: psicologo,
+    data: proximoDiaUtil(), hora: "08:00", termo_aceito: true,
+  });
+  assert.equal(primeira.status, 201);
+  const paciente = sqlite.prepare("SELECT id FROM pacientes WHERE tenant_id = ? AND phone = ?").get(loja.tenant, telefone) as { id: number };
+  const pacoteId = (sqlite.prepare("SELECT id FROM pacotes WHERE tenant_id = ? LIMIT 1").get(loja.tenant) as { id: number }).id;
+  assert.equal((await req("POST", `/api/owner/pacientes/${paciente.id}/pacote`, { pacote_id: pacoteId, forma_pagamento: "pix" }, loja.auth)).status, 201);
+  const creditos = () => (sqlite.prepare("SELECT creditos_restantes FROM pacotes_pacientes WHERE tenant_id = ? AND paciente_id = ?").get(loja.tenant, paciente.id) as { creditos_restantes: number }).creditos_restantes;
+  const antes = creditos();
+
+  const intruso = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Outra Pessoa", telefone, sessao_id: sessao, psicologo_id: psicologo,
+    data: proximoDiaUtil(), hora: "10:00", termo_aceito: true,
+  });
+  assert.equal(intruso.status, 201);
+  // Mesma resposta de quem não tem pacote.
+  const novo = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Paciente Novo", telefone: "81988880000", sessao_id: sessao, psicologo_id: psicologo,
+    data: proximoDiaUtil(), hora: "11:00", termo_aceito: true,
+  });
+  assert.equal(intruso.body.credito_origem, novo.body.credito_origem);
+  assert.equal(intruso.body.total, novo.body.total);
+  assert.equal(creditos(), antes, "o agendamento de terceiro gastou o pacote do paciente");
+  const nome = (sqlite.prepare("SELECT name FROM pacientes WHERE id = ?").get(paciente.id) as { name: string }).name;
+  assert.equal(nome, "Paciente Real");
+  const t = sqlite.prepare("SELECT termo_aceito, termo_aceito_em FROM agendamentos WHERE identifier = ?").get(intruso.body.identifier) as { termo_aceito: number; termo_aceito_em: string };
+  assert.equal(t.termo_aceito, 0, "o termo foi aceito em nome do paciente cadastrado");
+  assert.equal(t.termo_aceito_em, "");
+  // Paciente novo continua com o termo gravado na hora.
+  assert.equal((sqlite.prepare("SELECT termo_aceito FROM agendamentos WHERE identifier = ?").get(novo.body.identifier) as { termo_aceito: number }).termo_aceito, 1);
+});

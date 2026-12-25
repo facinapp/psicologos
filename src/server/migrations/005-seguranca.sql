@@ -16,6 +16,8 @@
 --  - Link do termo com chave própria (`termo_chave`, só o painel mostra) e
 --    a origem do aceite (`termo_origem`): quem agenda com o telefone de outra
 --    pessoa recebe o código, mas não aceita o termo no lugar dela.
+--  - Crédito de pacote lembra de qual pacote saiu (`credito_pacote_id`):
+--    o cancelamento devolve a ele, não ao pacote mais recente.
 --  - Tabela de tentativas para o limite de login, de cadastro e das rotas
 --    públicas.
 --  - Consultório antigo (criado pelo setup de PIN, antes do cadastro) que
@@ -33,6 +35,7 @@ ALTER TABLE agendamentos ADD COLUMN termo_origem TEXT NOT NULL DEFAULT '';
 ALTER TABLE agendamentos ADD COLUMN termo_chave TEXT NOT NULL DEFAULT '';
 UPDATE agendamentos SET termo_origem = 'agenda_publica' WHERE termo_aceito = 1 AND termo_origem = '';
 UPDATE agendamentos SET termo_chave = lower(hex(randomblob(16))) WHERE termo_chave = '';
+ALTER TABLE agendamentos ADD COLUMN credito_pacote_id INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS tentativas_login (chave TEXT PRIMARY KEY, tentativas INTEGER NOT NULL DEFAULT 0, janela_inicio INTEGER NOT NULL DEFAULT 0, bloqueado_ate INTEGER NOT NULL DEFAULT 0);
 INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) SELECT tenant_id, '', '' FROM owner_auth WHERE tenant_id <> 'default' AND tenant_id NOT IN (SELECT tenant_id FROM tenants);
 INSERT OR IGNORE INTO tenants (tenant_id, nome, whatsapp) SELECT DISTINCT tenant_id, '', '' FROM tenant_contas WHERE tenant_id <> 'default' AND tenant_id NOT IN (SELECT tenant_id FROM tenants);

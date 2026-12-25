@@ -553,6 +553,16 @@ test("endereço: troca uma vez só, leva TODAS as tabelas (prontuários e evolu�
   const outro = await criarConsultorio(req, "Consultório Oportunista");
   const pegaAntigo = await req("POST", "/api/auth/slug", { slug: loja.tenant }, outro.auth);
   assert.equal(pegaAntigo.status, 409);
+  // Na vitrine, o endereço antigo responde 404 e não cria linha nenhuma.
+  assert.equal((await req("GET", `/api/public/consultorio?tenant=${loja.tenant}`)).status, 404);
+  const viaAntigo = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Paciente Perdido", telefone: "81912121212", sessao_id: 1, psicologo_id: 1, data: proximoDiaUtil(), hora: "08:00", termo_aceito: true,
+  });
+  assert.equal(viaAntigo.status, 404);
+  for (const tabela of TABELAS_DO_TENANT) {
+    const n = (sqlite.prepare(`SELECT COUNT(*) as n FROM ${tabela} WHERE tenant_id = ?`).get(loja.tenant) as { n: number }).n;
+    assert.equal(n, 0, `${tabela} ganhou linha no endereço antigo`);
+  }
 
   const paga = await criarConsultorio(req, "Consultório Pago");
   sqlite.prepare("INSERT INTO tenant_plano (tenant_id, plano, origem) VALUES (?, 'pago', 'thelinkpays')").run(paga.tenant);
@@ -1082,4 +1092,37 @@ test("rodada 3, piloto: o primeiro PIN do default só sai com o segredo do supor
   assert.equal((await req("PUT", `/api/suporte/acesso/${loja.tenant}`, { pin: "112233" }, PELO_SUPORTE)).status, 200);
   assert.equal((await req("GET", "/api/owner/me", undefined, loja.auth)).status, 401, "o token de antes do suporte ainda vale");
   assert.equal((await req("POST", "/api/owner/login", { pin: "112233" }, { "x-facin-tenant": loja.tenant })).status, 200);
+});
+
+test("rodada 3: cancelar devolve o crédito ao pacote de onde ele saiu; dois cadastros simultâneos do mesmo e-mail não trocam a senha um do outro", async () => {
+  const { req, sqlite } = setup();
+  const loja = await criarConsultorio(req, "Consultório Devolução");
+  const { sessao, psicologo } = await primeiros(req, loja.tenant);
+  const telefone = "81954545454";
+  const primeira = await req("POST", `/api/public/agendamentos?tenant=${loja.tenant}`, {
+    nome: "Paciente Dois Pacotes", telefone, sessao_id: sessao, psicologo_id: psicologo, data: proximoDiaUtil(2), hora: "08:00", termo_aceito: true,
+  });
+  const paciente = sqlite.prepare("SELECT id FROM pacientes WHERE tenant_id = ? AND phone = ?").get(loja.tenant, telefone) as { id: number };
+  const pacoteId = (sqlite.prepare("SELECT id FROM pacotes WHERE tenant_id = ? LIMIT 1").get(loja.tenant) as { id: number }).id;
+  for (let i = 0; i < 2; i++) {
+    assert.equal((await req("POST", `/api/owner/pacientes/${paciente.id}/pacote`, { pacote_id: pacoteId, forma_pagamento: "pix" }, loja.auth)).status, 201);
+  }
+  const [antigo, novo] = sqlite.prepare("SELECT id FROM pacotes_pacientes WHERE tenant_id = ? AND paciente_id = ? ORDER BY id").all(loja.tenant, paciente.id) as Array<{ id: number }>;
+  sqlite.prepare("UPDATE pacotes_pacientes SET comprado_em = '2020-01-01' WHERE id = ?").run(antigo.id);
+  const saldo = (id: number) => (sqlite.prepare("SELECT creditos_restantes FROM pacotes_pacientes WHERE id = ?").get(id) as { creditos_restantes: number }).creditos_restantes;
+  const [a0, n0] = [saldo(antigo.id), saldo(novo.id)];
+  const id = (sqlite.prepare("SELECT id FROM agendamentos WHERE identifier = ?").get(primeira.body.identifier) as { id: number }).id;
+  assert.equal((await req("POST", `/api/owner/agendamentos/${id}/usar-credito`, {}, loja.auth)).status, 200);
+  assert.deepEqual([saldo(antigo.id), saldo(novo.id)], [a0 - 1, n0], "o crédito não saiu do pacote mais antigo");
+  assert.equal((await req("PATCH", `/api/owner/agendamentos/${id}/status`, { status: "cancelado" }, loja.auth)).status, 200);
+  assert.deepEqual([saldo(antigo.id), saldo(novo.id)], [a0, n0], "o crédito voltou para outro pacote");
+
+  const cadastros = await Promise.all(["senha-da-pessoa-a", "senha-da-pessoa-b"].map((senha, i) => req("POST", "/api/auth/cadastro", {
+    email: "disputa@consultorio.com", senha, nome_psicologos: `Disputa ${i}`,
+  }, { "cf-connecting-ip": `198.51.100.${200 + i}` })));
+  const criados = cadastros.filter((r) => r.status === 201);
+  assert.equal(criados.length, 1, JSON.stringify(cadastros.map((r) => r.status)));
+  const vencedor = ["senha-da-pessoa-a", "senha-da-pessoa-b"][cadastros.indexOf(criados[0])];
+  const login = await req("POST", "/api/auth/login", { email: "disputa@consultorio.com", senha: vencedor }, { "cf-connecting-ip": "198.51.100.210" });
+  assert.equal(login.status, 200, "a senha de quem criou a conta foi trocada pelo outro cadastro");
 });

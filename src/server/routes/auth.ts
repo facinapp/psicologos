@@ -160,9 +160,13 @@ authRoutes.post("/api/auth/cadastro", async (c) => {
     "SELECT email FROM tenant_contas WHERE email = ?", [email],
   ).catch(() => null);
   if (dupe) return c.json({ error: "Este e-mail já tem conta." }, 409);
-  const { tenant } = await findOrCreateTenantForEmail(email, nomeConsultorio);
+  // Dois cadastros ao mesmo tempo com o mesmo e-mail: só quem criou a conta
+  // grava a senha e recebe o token (o outro não troca a senha do primeiro).
+  const { tenant, created } = await findOrCreateTenantForEmail(email, nomeConsultorio);
+  if (!created) return c.json({ error: "Este e-mail já tem conta." }, 409);
   const senhaHash = await hashPin(senha);
-  await run("UPDATE tenant_contas SET senha_hash = ? WHERE email = ?", [senhaHash, email]);
+  const gravada = await run("UPDATE tenant_contas SET senha_hash = ? WHERE email = ? AND senha_hash = ''", [senhaHash, email]);
+  if (!gravada.changes) return c.json({ error: "Este e-mail já tem conta." }, 409);
   const token = await issueToken(tenant);
   return c.json({ ok: true, token, tenant }, 201);
 });

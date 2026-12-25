@@ -201,6 +201,8 @@ CREATE TABLE IF NOT EXISTS agendamentos (
   forma_pagamento TEXT DEFAULT '',
   comissao_valor REAL NOT NULL DEFAULT 0,
   credito_origem TEXT NOT NULL DEFAULT 'avulso',
+  -- De qual pacote saiu o crédito (o cancelamento devolve a ele).
+  credito_pacote_id INTEGER NOT NULL DEFAULT 0,
   sinal_valor REAL NOT NULL DEFAULT 0,
   sinal_status TEXT NOT NULL DEFAULT '',
   sinal_pix TEXT DEFAULT '',

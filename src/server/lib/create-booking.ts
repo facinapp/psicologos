@@ -272,6 +272,9 @@ export async function createBooking(
       [pacoteUsado.id, tenant],
     );
     creditoGasto = (gasto.changes ?? 0) > 0;
+    if (creditoGasto) {
+      await run("UPDATE agendamentos SET credito_pacote_id = ? WHERE id = ? AND tenant_id = ?", [pacoteUsado.id, bookingId, tenant]);
+    }
   }
   if (creditoOrigem !== "avulso" && (status === "lista_espera" || (pacoteUsado && !creditoGasto))) {
     // A vaga ou o crédito foram para outro pedido no meio do caminho: a
@@ -329,7 +332,10 @@ export async function usarCredito(
       "UPDATE pacotes_pacientes SET creditos_restantes = creditos_restantes - 1 WHERE id = ? AND tenant_id = ? AND creditos_restantes > 0",
       [pacote.id, tenant],
     );
-    if (gasto.changes) return { ok: true, creditoOrigem: "pacote" };
+    if (gasto.changes) {
+      await run("UPDATE agendamentos SET credito_pacote_id = ? WHERE id = ? AND tenant_id = ?", [pacote.id, booking.id, tenant]);
+      return { ok: true, creditoOrigem: "pacote" };
+    }
     await desfazer();
   }
   const assinatura = await assinaturaComSessões(tenant, booking.paciente_id, mesDe(booking.scheduled_date));
@@ -338,10 +344,10 @@ export async function usarCredito(
   return { ok: true, creditoOrigem: "assinatura" };
 }
 
-/** Cancela um agendamento e devolve o crédito (pacote ou assinatura). */
+/** Cancela um agendamento e devolve o crédito (ao pacote de onde ele saiu). */
 export async function cancelBooking(tenant: string, bookingId: number): Promise<boolean> {
-  const booking = await get<{ id: number; status: string; credito_origem: string; paciente_id: number; sessao_id: number; psicologo_id: number; scheduled_date: string; start_time: string }>(
-    "SELECT id, status, credito_origem, paciente_id, sessao_id, psicologo_id, scheduled_date, start_time FROM agendamentos WHERE id = ? AND tenant_id = ?",
+  const booking = await get<{ id: number; status: string; credito_origem: string; credito_pacote_id: number; paciente_id: number; sessao_id: number; psicologo_id: number; scheduled_date: string; start_time: string }>(
+    "SELECT id, status, credito_origem, credito_pacote_id, paciente_id, sessao_id, psicologo_id, scheduled_date, start_time FROM agendamentos WHERE id = ? AND tenant_id = ?",
     [bookingId, tenant],
   );
   if (!booking || booking.status === "concluido" || booking.status === "cancelado") return false;
@@ -353,10 +359,14 @@ export async function cancelBooking(tenant: string, bookingId: number): Promise<
   );
   if (!mudou.changes) return false;
   if (booking.credito_origem === "pacote") {
+    // O crédito volta ao pacote de onde saiu; agendamento antigo (sem o
+    // registro) devolve ao pacote mais recente, como antes.
     const pacote = await get<{ id: number }>(
-      `SELECT id FROM pacotes_pacientes WHERE tenant_id = ? AND paciente_id = ?
-       ORDER BY comprado_em DESC, id DESC LIMIT 1`,
-      [tenant, booking.paciente_id],
+      Number(booking.credito_pacote_id) > 0
+        ? "SELECT id FROM pacotes_pacientes WHERE tenant_id = ? AND paciente_id = ? AND id = ?"
+        : `SELECT id FROM pacotes_pacientes WHERE tenant_id = ? AND paciente_id = ?
+           ORDER BY comprado_em DESC, id DESC LIMIT 1`,
+      Number(booking.credito_pacote_id) > 0 ? [tenant, booking.paciente_id, booking.credito_pacote_id] : [tenant, booking.paciente_id],
     );
     if (pacote) {
       await run(

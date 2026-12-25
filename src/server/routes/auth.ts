@@ -74,6 +74,10 @@ const TABELAS_SOLTAS = ["tenant_plano", "uso_mensal"];
  */
 export async function situacaoDoSlug(slug: string): Promise<"livre" | "solto" | "em_uso"> {
   if (slug === "default") return "em_uso";
+  // Endereço que um consultório já deixou: os links /p/<antigo> dos
+  // pacientes e a conta do thelinkpays (que é o tenant_id) continuam
+  // apontando para ele, então ninguém mais pega.
+  if (await get("SELECT 1 AS x FROM _meta WHERE key = ?", [`slug_antigo:${slug}`])) return "em_uso";
   if (await get("SELECT 1 AS x FROM tenants WHERE tenant_id = ?", [slug])) return "em_uso";
   let solto = false;
   for (const table of TABELAS_DO_TENANT) {
@@ -262,6 +266,7 @@ authRoutes.post("/api/auth/slug", async (c) => {
     }
   }
   instrucoes.push({ sql: "UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ?", params: [slug, tenant] });
+  instrucoes.push({ sql: "INSERT OR REPLACE INTO _meta (key, value) VALUES (?, ?)", params: [`slug_antigo:${tenant}`, slug] });
   for (const table of TABELAS_DO_TENANT) {
     instrucoes.push({ sql: `UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, params: [slug, tenant] });
   }

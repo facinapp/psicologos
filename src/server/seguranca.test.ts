@@ -529,6 +529,10 @@ test("endereço: troca uma vez só, leva TODAS as tabelas (prontuários e evolu�
   assert.equal(pront.body.prontuario.queixa_principal, "q");
   const segunda = await req("POST", "/api/auth/slug", { slug: "outro-endereco" }, novoAuth);
   assert.equal(segunda.status, 403);
+  // O endereço antigo fica reservado: outro cadastro não pega os links dos pacientes.
+  const outro = await criarConsultorio(req, "Consultório Oportunista");
+  const pegaAntigo = await req("POST", "/api/auth/slug", { slug: loja.tenant }, outro.auth);
+  assert.equal(pegaAntigo.status, 409);
 
   const paga = await criarConsultorio(req, "Consultório Pago");
   sqlite.prepare("INSERT INTO tenant_plano (tenant_id, plano, origem) VALUES (?, 'pago', 'thelinkpays')").run(paga.tenant);

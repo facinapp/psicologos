@@ -28,7 +28,7 @@
  * consultório com e-mail de terceiros e devolvia o tenant de qualquer e-mail).
  */
 import { Hono } from "hono";
-import { get, run } from "../db.ts";
+import { get, run, batch, type Instrucao } from "../db.ts";
 import { tenantId, slugifyTenant, isValidTenantSlug } from "../lib/tenancy.ts";
 import { signOwnerToken, hashPin, verifyPin, hashLegado, generateJwtSecret } from "../core/cripto.ts";
 import { verificarIdTokenGoogle } from "../core/google.ts";
@@ -240,7 +240,7 @@ authRoutes.post("/api/auth/slug", async (c) => {
   if (slug === tenant) return c.json({ error: "Este já é o endereço do consultório." }, 400);
   const atual = await get<{ slug_trocado_em: string }>(
     "SELECT slug_trocado_em FROM tenants WHERE tenant_id = ?", [tenant],
-  ).catch(() => null);
+  );
   if (!atual || atual.slug_trocado_em) {
     return c.json({ error: "O endereço já foi trocado uma vez. Para trocar de novo, fale com o suporte." }, 403);
   }
@@ -251,17 +251,21 @@ authRoutes.post("/api/auth/slug", async (c) => {
   // nunca apagar dado de outro consultório para liberar o endereço.
   const situacao = await situacaoDoSlug(slug);
   if (situacao === "em_uso") return c.json({ error: "Este endereço já está em uso." }, 409);
+  // Tudo numa transação: uma falha no meio não deixa prontuário no
+  // endereço antigo nem a troca marcada como feita.
+  const instrucoes: Instrucao[] = [];
   if (situacao === "solto") {
     // Só plano grátis e uso do mês criados por uma visita à vitrine com
     // ?tenant=: bateriam na chave primária no meio da troca.
     for (const table of TABELAS_SOLTAS) {
-      await run(`DELETE FROM ${table} WHERE tenant_id = ?`, [slug]);
+      instrucoes.push({ sql: `DELETE FROM ${table} WHERE tenant_id = ?`, params: [slug] });
     }
   }
-  await run("UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ?", [slug, tenant]);
+  instrucoes.push({ sql: "UPDATE tenants SET tenant_id = ?, slug_trocado_em = datetime('now') WHERE tenant_id = ?", params: [slug, tenant] });
   for (const table of TABELAS_DO_TENANT) {
-    await run(`UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, [slug, tenant]);
+    instrucoes.push({ sql: `UPDATE ${table} SET tenant_id = ? WHERE tenant_id = ?`, params: [slug, tenant] });
   }
+  await batch(instrucoes);
   const token = await issueToken(slug);
   return c.json({ ok: true, tenant: slug, token });
 });

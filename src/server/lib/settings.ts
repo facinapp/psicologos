@@ -123,8 +123,10 @@ export async function getSettings(tenant: string): Promise<Settings> {
     sinal_valor: number; assinatura_nome: string; assinatura_preco: number;
     assinatura_sessoes_mes: number; assinatura_ativo: number;
     pix_chave: string; pix_nome: string; pix_cidade: string;
-  }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, assinatura_nome, assinatura_preco, assinatura_sessoes_mes, assinatura_ativo, pix_chave, pix_nome, pix_cidade FROM configuracoes WHERE tenant_id = ?", [tenant])
-    .catch(() => null);
+  }>("SELECT nome, whatsapp, endereco, antecedencia_minima_min, intervalo_min, horarios, lembrete_janelas, retorno_dias, sinal_tipo, sinal_valor, assinatura_nome, assinatura_preco, assinatura_sessoes_mes, assinatura_ativo, pix_chave, pix_nome, pix_cidade FROM configuracoes WHERE tenant_id = ?", [tenant]);
+  // Sem .catch: num banco sem a migração 005 (colunas pix_*), engolir o
+  // erro fazia todo consultório cair em silêncio nos padrões (nome,
+  // horários, sinal). Melhor o erro 500 aparecer no primeiro pedido.
   const base = defaultSettings();
   const parsed = row ? parseHorarios(safeJson(row.horarios)) : null;
   const janelas = row ? parseLembreteJanelas(safeJson(row.lembrete_janelas)) : null;

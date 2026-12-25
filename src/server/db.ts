@@ -19,6 +19,13 @@ export interface Database {
   get<T = Record<string, unknown>>(sql: string, params?: unknown[]): Promise<T | null>;
   run(sql: string, params?: unknown[]): Promise<DbRunResult>;
   exec(sql: string): Promise<void>;
+  /** Várias instruções numa transação só: ou todas valem, ou nenhuma. */
+  batch(instrucoes: Instrucao[]): Promise<void>;
+}
+
+export interface Instrucao {
+  sql: string;
+  params?: unknown[];
 }
 
 let current: Database | null = null;
@@ -44,6 +51,12 @@ export async function run(sql: string, params: unknown[] = []): Promise<DbRunRes
   return db().run(sql, params);
 }
 
+/** Transação: usada onde uma falha no meio deixaria o dado pela metade
+ * (troca de endereço, exclusão do paciente com prontuário). */
+export async function batch(instrucoes: Instrucao[]): Promise<void> {
+  return db().batch(instrucoes);
+}
+
 /** Adaptador D1 (Cloudflare Workers). */
 export function d1Database(d1: D1Database): Database {
   return {
@@ -61,6 +74,10 @@ export function d1Database(d1: D1Database): Database {
     },
     async exec(sql: string): Promise<void> {
       await d1.exec(sql);
+    },
+    async batch(instrucoes: Instrucao[]): Promise<void> {
+      // D1 roda o batch como uma transação: um erro desfaz todas.
+      await d1.batch(instrucoes.map((i) => d1.prepare(i.sql).bind(...(i.params ?? []))));
     },
   };
 }

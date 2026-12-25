@@ -4,7 +4,7 @@
  * do token do tenant). Toda query filtra por `tenant_id`: um id de paciente
  * de outro consultório não exporta nem apaga nada.
  */
-import { get, query, run } from "../db.ts";
+import { get, query, batch, type Instrucao } from "../db.ts";
 
 export interface ExportacaoPaciente {
   formato: "facin-psicologos/paciente";
@@ -72,19 +72,22 @@ export async function apagarPaciente(tenant: string, pacienteId: number): Promis
     "SELECT id FROM pacientes WHERE id = ? AND tenant_id = ?", [pacienteId, tenant],
   );
   if (!paciente) return false;
+  // Numa transação só: uma falha no meio não deixa prontuário sem paciente.
   const agendamentosDele = "SELECT id FROM agendamentos WHERE tenant_id = ? AND paciente_id = ?";
-  for (const tabela of ["lembretes_fila", "agendamento_produtos"]) {
-    await run(
-      `DELETE FROM ${tabela} WHERE tenant_id = ? AND agendamento_id IN (${agendamentosDele})`,
-      [tenant, tenant, pacienteId],
-    );
+  const instrucoes: Instrucao[] = [];
+  for (const tabela of ["lembretes_fila", "agendamento_produtos", "uso_eventos"]) {
+    instrucoes.push({
+      sql: `DELETE FROM ${tabela} WHERE tenant_id = ? AND agendamento_id IN (${agendamentosDele})`,
+      params: [tenant, tenant, pacienteId],
+    });
   }
   for (const tabela of [
     "evolucoes", "prontuarios", "agendamentos", "pacotes_pacientes",
     "assinatura_pagamentos", "assinaturas", "mensagem_envios",
   ]) {
-    await run(`DELETE FROM ${tabela} WHERE tenant_id = ? AND paciente_id = ?`, [tenant, pacienteId]);
+    instrucoes.push({ sql: `DELETE FROM ${tabela} WHERE tenant_id = ? AND paciente_id = ?`, params: [tenant, pacienteId] });
   }
-  await run("DELETE FROM pacientes WHERE id = ? AND tenant_id = ?", [pacienteId, tenant]);
+  instrucoes.push({ sql: "DELETE FROM pacientes WHERE id = ? AND tenant_id = ?", params: [pacienteId, tenant] });
+  await batch(instrucoes);
   return true;
 }

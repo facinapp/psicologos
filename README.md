@@ -1,272 +1,31 @@
-# OpenPsychologist
+# facin.app — psicólogos
 
-A modern, responsive psychology appointment management system built with pure PHP and SQLite3. This application enables psychologists to manage their appointment schedules while allowing patients to book appointments seamlessly.
+Agendamento e gestão para consultórios de psicologia: agenda pública,
+painel do dono, prontuário e evolução por paciente, pacotes, assinaturas,
+produtos, caixa, lembretes por WhatsApp (manuais) e plano pago pelo
+thelinkpays.
 
-![Version](https://img.shields.io/badge/version-1.0.0-blue.svg)
-![PHP](https://img.shields.io/badge/PHP-8.2+-purple.svg)
-![SQLite](https://img.shields.io/badge/SQLite-3.0+-green.svg)
-![Bootstrap](https://img.shields.io/badge/Bootstrap-5.3.0-purple.svg)
-![Docker](https://img.shields.io/badge/Docker-Compose-blue.svg)
+## Stack
 
-## 🌟 Features
+Hono no Cloudflare Workers + D1 + Preact + Tailwind 4 + Vite + TypeScript.
+O Worker é `src/server/index.ts` (`wrangler.toml`); o painel e a agenda
+pública são `src/client/`, servidos de `dist/` (gerado por `vite build`).
+A política de privacidade é servida pelo Worker em `/privacidade`.
 
-### For Administrators
-- **Time Slot Management**: Create, view, and manage available appointment slots
-- **Appointment Oversight**: Review, approve, or cancel appointment requests
-- **User Management**: Monitor registered users and their appointment history
-- **Dashboard Analytics**: Quick overview of pending requests and system statistics
+## Comandos
 
-### For Users/Patients  
-- **Easy Registration**: Simple account creation process
-- **Appointment Booking**: Browse available time slots and book appointments instantly
-- **Appointment Tracking**: View appointment status (pending, approved, cancelled)
-- **Profile Management**: Update personal information and account settings
-
-### Technical Features
-- **Responsive Design**: Modern Bootstrap 5 interface that works on all devices
-- **Role-Based Access**: Secure admin and user role separation
-- **Session Management**: Secure authentication and session handling
-- **SQLite Database**: Lightweight, file-based database with automatic setup
-- **Docker Ready**: Containerized development and deployment
-
-## 🚀 Quick Start
-
-### Prerequisites
-- Docker and Docker Compose v2
-- Git
-
-### Installation
-
-1. **Clone the repository**
-   ```bash
-   git clone <repository-url>
-   cd OpenPsychologist
-   ```
-
-2. **Start the application**
-   ```bash
-   ./start.sh
-   ```
-   Or manually:
-   ```bash
-   docker compose up --build
-   ```
-
-3. **Access the application**
-   - Open your browser and navigate to: `http://localhost:8080`
-   - The application will be ready to use immediately
-
-### Default Admin Credentials
-- **Email**: `admin@psychologist.com`
-- **Password**: `admin123`
-
-> ⚠️ **Important**: Change the default admin password after first login in a production environment.
-
-## 🛠️ Technology Stack
-
-- **Backend**: Pure PHP 8.2+ (no frameworks)
-- **Database**: SQLite3 with automatic schema creation
-- **Frontend**: Bootstrap 5.3.0 with custom CSS
-- **Containerization**: Docker with PHP built-in server
-- **Development**: Hot-reload capable with volume mounting
-
-## 📁 Project Structure
-
-```
-OpenPsychologist/
-├── public/                 # Web root directory
-│   ├── index.php          # Application entry point
-│   ├── css/               # Custom stylesheets
-│   └── js/                # JavaScript files
-├── src/                   # Application source code
-│   ├── config/            # Configuration classes
-│   │   ├── Database.php   # Database connection & schema
-│   │   ├── Router.php     # URL routing system
-│   │   └── Session.php    # Session management
-│   ├── controllers/       # Request handlers
-│   │   ├── AuthController.php
-│   │   ├── AdminController.php
-│   │   ├── UserController.php
-│   │   └── BookingController.php
-│   ├── models/            # Data models
-│   │   └── User.php
-│   └── views/             # HTML templates
-│       ├── layout.php     # Main layout template
-│       ├── admin/         # Admin-specific views
-│       ├── auth/          # Authentication views
-│       └── user/          # User-specific views
-├── data/                  # SQLite database files
-├── docker-compose.yml     # Docker configuration
-├── Dockerfile            # Container definition
-└── start.sh              # Quick start script
+```sh
+npm ci
+npm test
+npm run build
 ```
 
-## 🎯 Usage Guide
+## Banco
 
-### For Administrators
+`src/server/schema.sql` cria um banco novo. Bancos que já existem recebem as
+migrações de `src/server/migrations/`, na ordem, com
+`npx wrangler d1 execute db-psicologos --remote --file=<arquivo>`.
 
-1. **Login** with admin credentials
-2. **Manage Time Slots**:
-   - Navigate to Admin → Time Slots
-   - Create new available appointment slots
-   - Set date, time, and optional descriptions
-3. **Review Appointments**:
-   - Go to Admin → Appointments
-   - Approve or cancel pending requests
-   - View appointment history
-4. **Monitor Users**:
-   - Access Admin → Users
-   - View registered users and their activity
-
-### For Users/Patients
-
-1. **Register** a new account or **Login**
-2. **Book Appointment**:
-   - Click "Book Appointment" from dashboard
-   - Select from available time slots
-   - Submit booking request
-3. **Track Status**:
-   - View "My Appointments" for status updates
-   - Check if appointments are pending, approved, or cancelled
-4. **Manage Profile**:
-   - Update personal information
-   - Change contact details
-
-## 🔧 Configuration
-
-### Environment Variables
-You can customize the application using environment variables in `docker-compose.yml`:
-
-```yaml
-environment:
-  - PHP_ENV=development    # development|production
-  - APP_PORT=8080         # Application port
-```
-
-### Port Configuration
-To run on a different port:
-```bash
-PORT=3000 docker compose up
-```
-
-### Database Location
-The SQLite database is stored in the `data/` directory and is automatically created on first run.
-
-## 🐳 Docker Commands
-
-```bash
-# Start the application
-docker compose up
-
-# Start in background
-docker compose up -d
-
-# Rebuild containers
-docker compose up --build
-
-# Stop the application
-docker compose down
-
-# View logs
-docker compose logs -f
-```
-
-## 🔒 Security Features
-
-- **Password Hashing**: Secure bcrypt password hashing
-- **Session Security**: Secure session management with regeneration
-- **SQL Injection Protection**: Prepared statements throughout
-- **Role-Based Access**: Admin and user role separation
-- **Input Validation**: Server-side validation for all forms
-
-## 📱 Responsive Design
-
-The application is fully responsive and works seamlessly on:
-- **Desktop** (1200px+)
-- **Tablet** (768px - 1199px)  
-- **Mobile** (< 768px)
-
-All admin and user interfaces adapt to screen size for optimal user experience.
-
-## 🚀 Deployment
-
-### Production Deployment
-
-1. **Clone the repository** on your server
-2. **Update default credentials** in `src/config/Database.php`
-3. **Set environment** to production:
-   ```yaml
-   environment:
-     - PHP_ENV=production
-   ```
-4. **Configure reverse proxy** (Nginx/Apache) if needed
-5. **Set up SSL certificate** for HTTPS
-6. **Run the application**:
-   ```bash
-   docker compose up -d
-   ```
-
-### Database Backup
-```bash
-# Create backup
-cp data/psychologist.db backup/psychologist_$(date +%Y%m%d).db
-
-# Restore backup
-cp backup/psychologist_YYYYMMDD.db data/psychologist.db
-```
-
-## 🤝 Contributing
-
-1. Fork the repository
-2. Create your feature branch: `git checkout -b feature/AmazingFeature`
-3. Commit your changes: `git commit -m 'Add some AmazingFeature'`
-4. Push to the branch: `git push origin feature/AmazingFeature`
-5. Open a Pull Request
-
-## 📝 License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## 🐛 Troubleshooting
-
-### Common Issues
-
-**Port already in use**
-```bash
-# Check what's using the port
-lsof -i :8080
-# Use different port
-PORT=3000 docker compose up
-```
-
-**Database permission errors**
-```bash
-# Fix permissions
-chmod 755 data/
-chmod 666 data/psychologist.db
-```
-
-**Container build issues**
-```bash
-# Clean rebuild
-docker compose down
-docker system prune
-docker compose up --build
-```
-
-## 📞 Support
-
-For support, please open an issue on GitHub or contact the development team.
-
-## 🎉 Acknowledgments
-
-- Bootstrap team for the excellent CSS framework
-- PHP community for maintaining great documentation
-- Docker for containerization simplicity
-
----
-
-Made with ❤️ for healthcare professionals and their patients.
 ## Plano pago pelo thelinkpays
 
 O plano pago deste app é vendido como assinatura no [thelinkpays](https://thelinkpays.com).
@@ -278,5 +37,38 @@ confere o plano e libera o pago.
 - `THELINKPAYS_SECRET` (chave `tlp_sk_…`) é segredo do Worker: no painel da
   Cloudflare, em Settings › Variables and secrets, tipo Secret. A chave sai do
   Studio do thelinkpays, em Apps, e aparece uma vez só.
-- Sem a chave, o app segue como antes (ativação manual pelo suporte).
+- O dono nunca marca o plano pago pelo painel. Sem a chave, o pago só é
+  ativado pelo suporte, direto no D1 (`tenant_plano`).
 - Publicação: cada merge no branch principal publica pelo Workers Builds.
+
+## Segurança e LGPD
+
+Prontuário e evolução são dado de saúde (dado pessoal sensível, LGPD art. 11).
+O que o app garante, para que um consultório que se cadastra nunca alcance os
+dados de outro:
+
+- **Painel só com token do próprio consultório.** Toda rota do dono exige o token assinado com o segredo do consultório (`owner_auth.jwt_secret`) e com o consultório do pedido no token. Não existe modo piloto aberto, Cloudflare Access nem PIN/segredo global (`FACIN_OWNER_PIN`, `FACIN_JWT_SECRET`, `CF_ACCESS_*` foram removidos).
+- **PIN.** `/api/owner/setup` sem login só cria o primeiro PIN do piloto (`default`) numa instalação nova. Um consultório cadastrado cria o PIN já logado na conta. Nenhum PIN existente é sobrescrito.
+- **Login com Google** confere o ID token no Google (`aud`, `iss`, `exp`, e-mail verificado). Sem `GOOGLE_CLIENT_ID`, a rota responde 503.
+- **Limite de tentativas** (`core/limite.ts`): PIN e senha bloqueiam depois de 5 erros por consultório/e-mail ou 20 por IP em 15 minutos; cadastro (e-mail ou Google), no máximo 5 por IP por hora. PIN e senha usam PBKDF2 (o hash antigo é refeito no próximo login certo).
+- **Plano pago** só vem do thelinkpays (ou do suporte); o dono não marca o pago pelo painel.
+- **Isolamento**: todo id que chega no pedido é conferido no consultório do pedido, e todo JOIN entre tabelas de consultório compara o `tenant_id`.
+- **Dado clínico nunca sai por rota aberta.** Prontuário, evolução, observações, nome e telefone do paciente ficam só no painel. A consulta pública do agendamento pede o telefone **e** o código (`SES-N`) e devolve só data, hora, sessão, psicólogo, status e se o termo foi aceito. Cancelar, remarcar e aceitar o termo também pedem os dois. A agenda pública não troca o nome de um paciente já cadastrado.
+- **Termo de consentimento** marcado pelo próprio paciente (a caixa nunca vem marcada), gravado com data e hora (`agendamentos.termo_aceito_em`). Agendamento feito pelo painel nasce com o termo pendente; o paciente aceita em `/termo?codigo=SES-N`.
+- **Direitos do titular** (LGPD art. 18): no painel, em Pacientes, o dono exporta todos os dados de um paciente (`GET /api/owner/pacientes/:id/exportar`, JSON) e apaga o paciente com prontuário, evoluções, agendamentos, lembretes, pacotes e assinaturas (`DELETE /api/owner/pacientes/:id`).
+- **Política de privacidade** (`/privacidade`): o consultório é o controlador, o facin é o operador, e o titular faz o pedido ao consultório (ou ao facin, que encaminha).
+- **Pix por consultório**: cada consultório cadastra a própria chave em Ajustes. `FACIN_PIX_*` e `FACIN_SHOP_NAME` do Worker só valem para o piloto `default`.
+- **Código do agendamento** (`SES-N`) vem de um contador único e atômico, sem repetir.
+- **Troca de endereço** uma vez só, antes do plano pago, levando todas as tabelas do consultório (prontuários e evoluções inclusos).
+
+Bancos que já existem precisam da migração `src/server/migrations/005-seguranca.sql` antes do deploy:
+
+```sh
+npx wrangler d1 execute db-psicologos --remote --file=src/server/migrations/005-seguranca.sql
+```
+
+O núcleo comum (`src/server/core/`) é igual nos apps facin; não edite aqui (veja `src/server/core/README.md`).
+
+## Licença
+
+Apache 2.0 (veja `LICENSE`).

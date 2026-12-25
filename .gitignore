@@ -65,3 +65,8 @@ phpunit.xml
 # Local configuration
 config.local.php
 local.php
+
+# Build do Vite e bancos SQLite locais (nunca no git)
+dist/
+*.db-shm
+*.db-wal

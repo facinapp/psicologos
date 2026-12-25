@@ -80,9 +80,9 @@ prontuarioRoutes.get("/api/owner/pacientes/:id/evolucoes", async (c) => {
   const rows = await query(
     `SELECT e.*, p.name as psicologo_name, s.name as sessao_name
      FROM evolucoes e
-     LEFT JOIN psicologos p ON p.id = e.psicologo_id
-     LEFT JOIN agendamentos b ON b.id = e.agendamento_id
-     LEFT JOIN sessoes s ON s.id = b.sessao_id
+     LEFT JOIN psicologos p ON p.id = e.psicologo_id AND p.tenant_id = e.tenant_id
+     LEFT JOIN agendamentos b ON b.id = e.agendamento_id AND b.tenant_id = e.tenant_id
+     LEFT JOIN sessoes s ON s.id = b.sessao_id AND s.tenant_id = b.tenant_id
      WHERE e.tenant_id = ? AND e.paciente_id = ? ORDER BY e.data DESC, e.id DESC`,
     [tenant, pacienteId],
   );

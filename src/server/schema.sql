@@ -22,6 +22,8 @@ CREATE TABLE IF NOT EXISTS tenants (
   tenant_id TEXT PRIMARY KEY,
   nome TEXT NOT NULL DEFAULT '',
   whatsapp TEXT NOT NULL DEFAULT '',
+  -- Troca de endereço: uma vez só, antes do plano pago.
+  slug_trocado_em TEXT NOT NULL DEFAULT '',
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS tenant_contas (
@@ -58,6 +60,10 @@ CREATE TABLE IF NOT EXISTS configuracoes (
   assinatura_preco REAL NOT NULL DEFAULT 0,
   assinatura_sessoes_mes INTEGER NOT NULL DEFAULT 0,
   assinatura_ativo INTEGER NOT NULL DEFAULT 0,
+  -- Pix do próprio consultório (sem chave, a agenda não mostra Pix).
+  pix_chave TEXT NOT NULL DEFAULT '',
+  pix_nome TEXT NOT NULL DEFAULT '',
+  pix_cidade TEXT NOT NULL DEFAULT '',
   updated_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_configuracoes_tenant ON configuracoes(tenant_id);
@@ -184,6 +190,8 @@ CREATE TABLE IF NOT EXISTS agendamentos (
   origem TEXT NOT NULL DEFAULT 'agendamento_publico',
   observacoes TEXT NOT NULL DEFAULT '',
   termo_aceito INTEGER NOT NULL DEFAULT 0,
+  -- Quando o próprio paciente marcou o termo (vazio = ainda não aceitou).
+  termo_aceito_em TEXT NOT NULL DEFAULT '',
   total REAL NOT NULL DEFAULT 0,
   forma_pagamento TEXT DEFAULT '',
   comissao_valor REAL NOT NULL DEFAULT 0,
@@ -296,3 +304,10 @@ CREATE TABLE IF NOT EXISTS evolucoes (
   created_at TEXT DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_evolucoes_tenant ON evolucoes(tenant_id, paciente_id, data);
+-- Limite de tentativas de login e cadastro (core/limite.ts).
+CREATE TABLE IF NOT EXISTS tentativas_login (
+  chave TEXT PRIMARY KEY,
+  tentativas INTEGER NOT NULL DEFAULT 0,
+  janela_inicio INTEGER NOT NULL DEFAULT 0,
+  bloqueado_ate INTEGER NOT NULL DEFAULT 0
+);

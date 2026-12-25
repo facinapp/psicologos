@@ -1,5 +1,5 @@
 import { useState } from "preact/hooks";
-import { api, type Agendamento, type Psicólogo, type Sessão } from "../api";
+import { getTenant, api, type Agendamento, type Psicólogo, type Sessão } from "../api";
 import { formatBRL } from "../../shared/format";
 import { useRecurso } from "../lib/use-recurso";
 import { hojeISO, statusSessao } from "../lib/status";
@@ -164,6 +164,11 @@ export function AgendaView() {
             {formatDateInput(atual.scheduled_date)} · {atual.start_time} às {atual.end_time} · {formatBRL(atual.total)}
           </p>
           <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>Código {atual.identifier}</p>
+          {atual.termo_aceito !== 1 && (
+            <p style={{ margin: "4px 0 0", color: "#78440A", fontSize: 14 }}>
+              Termo pendente: o paciente aceita em {window.location.origin}/termo?codigo={atual.identifier}{getTenant() ? `&tenant=${getTenant()}` : ""}
+            </p>
+          )}
           {atual.paciente_phone && <p style={{ margin: "4px 0 0", color: "#57534C", fontSize: 14 }}>{atual.paciente_phone}</p>}
           <Aviso tipo="erro" texto={aviso} />
           <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 12 }}>

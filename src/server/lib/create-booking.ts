@@ -1,18 +1,22 @@
 /**
  * Criação de agendamento — a regra de negócio central do consultório.
  *
- * Valida: nome, telefone com DDD, sessão, psicólogo, data e hora, termo de
- * consentimento aceito. Resolve o paciente pelo telefone (cria quando não
+ * Valida: nome, telefone com DDD, sessão, psicólogo, data e hora e, na
+ * agenda pública, o termo de consentimento marcado pelo próprio paciente
+ * (gravado com data e hora). Pelo painel, o agendamento nasce com o termo
+ * pendente: o consultório nunca aceita o termo no lugar do paciente.
+ * Resolve o paciente pelo telefone (cria quando não
  * existe). Verifica capacidade da sessão: horário ocupado -> lista de espera.
  * Resolve o pagamento da sessão, nesta ordem: crédito de pacote válido ->
  * assinatura ativa com sessões no mês -> avulso (preço da sessão). Sinal via
- * Pix conforme as configurações (sem FACIN_PIX_CHAVE, o agendamento segue
- * com sinal_status=isento).
+ * Pix conforme as configurações, na chave Pix do próprio consultório (sem
+ * chave, o agendamento segue com sinal_status=isento). FACIN_PIX_* do Worker
+ * só vale para o tenant piloto.
  */
 import { get, query, run } from "../db.ts";
 import { digitsOnly, isValidDateBR, isValidTimeBR, isValidPhoneBR, minutesToTime } from "../../shared/format.ts";
 import { nextBookingIdentifier } from "./identifiers.ts";
-import { getSettings, horarioDoDia, isFolga, type Settings } from "./settings.ts";
+import { getSettings, horarioDoDia, isFolga, pixDaLoja, nomeDaLoja, type Settings } from "./settings.ts";
 import { vagasOcupadas } from "./bookings.ts";
 import { calcularSinal, mesDe } from "./retencao.ts";
 import { buildPixPayload } from "../core/pix.ts";
@@ -28,6 +32,7 @@ export interface CreateBookingInput {
   data: string;
   hora: string;
   observacoes?: string;
+  /** O paciente marcou o termo ele mesmo (agenda pública). Pelo painel, sempre false. */
   termoAceito: boolean;
   origem?: string;
 }
@@ -117,7 +122,9 @@ export async function createBooking(
   const telefone = digitsOnly(input.telefone ?? "");
   if (nome.length < 2) return { ok: false, error: "Informe o nome completo." };
   if (!isValidPhoneBR(telefone)) return { ok: false, error: "Informe o telefone com DDD." };
-  if (!input.termoAceito) return { ok: false, error: "É preciso aceitar o termo de consentimento." };
+  const peloPainel = input.origem === "painel";
+  if (!peloPainel && !input.termoAceito) return { ok: false, error: "É preciso aceitar o termo de consentimento." };
+  const termoAceito = !peloPainel && input.termoAceito === true;
   if (!Number.isInteger(input.sessaoId) || input.sessaoId <= 0) return { ok: false, error: "Escolha a sessao." };
   if (!Number.isInteger(input.psicologoId) || input.psicologoId <= 0) return { ok: false, error: "Escolha o psicólogo." };
   if (!isValidDateBR(input.data)) return { ok: false, error: "Data inválida." };
@@ -168,7 +175,9 @@ export async function createBooking(
       [tenant, nome, (input.email ?? "").trim(), telefone],
     );
     paciente = { id: Number(res.lastInsertRowid), name: nome, assinante: 0 };
-  } else if (paciente.name !== nome) {
+  } else if (paciente.name !== nome && peloPainel) {
+    // Só o consultório corrige o nome de um paciente já cadastrado. Pela
+    // agenda pública, quem digita o telefone de outra pessoa não troca o nome dela.
     await run("UPDATE pacientes SET name = ? WHERE id = ? AND tenant_id = ?", [nome, paciente.id, tenant]);
   }
 
@@ -195,13 +204,11 @@ export async function createBooking(
   }
 
   const sinalValor = total > 0 ? calcularSinal(settings.sinal_tipo, settings.sinal_valor, total) : 0;
-  const pixChave = typeof env.FACIN_PIX_CHAVE === "string" ? env.FACIN_PIX_CHAVE : "";
-  const pixNome = typeof env.FACIN_PIX_NOME === "string" ? env.FACIN_PIX_NOME : "";
-  const pixCidade = typeof env.FACIN_PIX_CIDADE === "string" ? env.FACIN_PIX_CIDADE : "";
+  const pix = sinalValor > 0 ? pixDaLoja(settings, tenant, env, await nomeDaLoja(tenant, settings, env)) : null;
   let sinalPix = "";
   let pixPayload = "";
-  if (sinalValor > 0 && pixChave && pixNome && pixCidade) {
-    pixPayload = buildPixPayload({ chave: pixChave, nome: pixNome, cidade: pixCidade, valor: sinalValor });
+  if (pix) {
+    pixPayload = buildPixPayload({ chave: pix.chave, nome: pix.nome, cidade: pix.cidade, valor: sinalValor });
     sinalPix = pixPayload;
   }
   const sinalStatus = sinalValor <= 0 ? "isento" : pixPayload ? "pendente" : "isento";
@@ -209,10 +216,11 @@ export async function createBooking(
   const identifier = await nextBookingIdentifier();
   const status = listaEspera ? "lista_espera" : "agendado";
   const res = await run(
-    `INSERT INTO agendamentos (tenant_id, identifier, paciente_id, sessao_id, psicologo_id, scheduled_date, start_time, end_time, status, origem, observacoes, termo_aceito, total, credito_origem, sinal_valor, sinal_status, sinal_pix)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)`,
+    `INSERT INTO agendamentos (tenant_id, identifier, paciente_id, sessao_id, psicologo_id, scheduled_date, start_time, end_time, status, origem, observacoes, termo_aceito, termo_aceito_em, total, credito_origem, sinal_valor, sinal_status, sinal_pix)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 1 THEN datetime('now') ELSE '' END, ?, ?, ?, ?, ?)`,
     [tenant, identifier, paciente.id, sessao.id, psicologo.id, input.data, input.hora, fimHora, status,
-     input.origem ?? "agendamento_publico", (input.observacoes ?? "").trim(), total, creditoOrigem,
+     input.origem ?? "agendamento_publico", (input.observacoes ?? "").trim(), termoAceito ? 1 : 0, termoAceito ? 1 : 0,
+     total, creditoOrigem,
      sinalValor, sinalStatus, sinalPix],
   );
   const bookingId = Number(res.lastInsertRowid);

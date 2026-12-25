@@ -3,6 +3,7 @@ import { App } from "./app";
 import { Agendar } from "./public/agendar";
 import { Landing } from "./public/landing";
 import { Vitrine } from "./public/vitrine";
+import { Termo } from "./public/termo";
 import "./styles.css";
 import { voltarDoThelinkpays } from "./components/assinar-thelinkpays";
 
@@ -12,10 +13,13 @@ void voltarDoThelinkpays();
 //   /          landing do consultório (vitrine + agendamento)
 //   /agendar   agenda pública em 3 passos
 //   /p/<slug>  página pública de um consultório (um link por empresa)
+//   /termo     o paciente aceita o termo da sessão marcada pelo consultório
 //   /painel    painel do dono (conta ou PIN; um módulo por tela)
 const path = window.location.pathname;
 if (path.startsWith("/agendar")) {
   render(<Agendar />, document.getElementById("app")!);
+} else if (path.startsWith("/termo")) {
+  render(<Termo />, document.getElementById("app")!);
 } else if (path.startsWith("/p/")) {
   render(<Vitrine />, document.getElementById("app")!);
 } else if (path === "/" || path === "") {

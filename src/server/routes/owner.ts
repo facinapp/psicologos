@@ -3,15 +3,18 @@
  * assinaturas, produtos e caixa.
  *
  * O PIN (setup/login/status) é público por necessidade; o resto passa
- * pela guarda do index.ts e exige login (Access, conta, PIN ou, sem
- * nenhum dos dois configurados, o piloto). Com o Access ligado,
- * `/api/owner/*` aceita o JWT do Access ou o token da conta/PIN.
+ * pela guarda do index.ts e exige o token do dono do próprio consultório.
+ * O login por PIN tem limite de tentativas por tenant e por IP.
  */
 import { Hono } from "hono";
 import { get, query, run } from "../db.ts";
 import { tenantId } from "../lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, accessConfigured } from "../lib/auth.ts";
-import { getSettings } from "../lib/settings.ts";
+import { requireOwner, requireOwnerStrict, setupOwnerPin, loginOwnerPin, ownerHasPin, criarPinDaConta } from "../lib/auth.ts";
+import {
+  LIMITE_CONTA, LIMITE_IP, ipDoPedido, segundosBloqueado, registrarTentativa,
+  limparTentativas, mensagemBloqueio,
+} from "../core/limite.ts";
+import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { createBooking, cancelBooking } from "../lib/create-booking.ts";
 import {
   getBooking, listBookingsForDate, caixaDoDia, resumoDoDia,
@@ -19,6 +22,7 @@ import {
 } from "../lib/bookings.ts";
 import { carregarAgendamentoFila, gerarFilaParaAgendamento, cancelarFilaPendente } from "../lib/lembretes.ts";
 import { ensureSeeded } from "../seed.ts";
+import { exportarPaciente, apagarPaciente } from "../lib/titular.ts";
 import { instante, registrarConclusao } from "../lib/plano.ts";
 
 export const ownerRoutes = new Hono();
@@ -35,13 +39,24 @@ async function guard(c: Parameters<typeof requireOwner>[0]) {
 
 /* ---------- PIN do dono ---------- */
 
+// Sem token, o setup só cria o primeiro PIN do piloto (`default`) numa
+// instalação nova. Um consultório cadastrado só cria o PIN já logado na conta.
 ownerRoutes.post("/api/owner/setup", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
-  const result = await setupOwnerPin(c, tenant, String(body?.pin ?? ""));
+  const pin = String(body?.pin ?? "");
+  if (await requireOwner(c as never)) {
+    const result = await criarPinDaConta(tenant, pin);
+    if (!result.ok) return c.json({ error: result.error }, result.status ?? 400);
+    return c.json({ ok: true });
+  }
+  if (await ownerHasPin(c, tenant)) {
+    return c.json({ error: "PIN já criado para este consultório — entre com o PIN." }, 409);
+  }
+  const result = await setupOwnerPin(c, tenant, pin);
   if (!result.ok) {
-    const status = result.error?.includes("já criado") ? 409 : 400;
-    return c.json({ error: result.error }, status);
+    if (result.status === 409) return c.json({ error: "Entre com a conta do consultório para criar o PIN." }, 401);
+    return c.json({ error: result.error }, result.status ?? 400);
   }
   return c.json({ ok: true });
 });
@@ -49,21 +64,29 @@ ownerRoutes.post("/api/owner/setup", async (c) => {
 ownerRoutes.post("/api/owner/login", async (c) => {
   const tenant = tenantId(c);
   const body = await c.req.json().catch(() => null) as { pin?: string } | null;
+  const chaves = [`pin:${tenant}`, `ip:${ipDoPedido(c)}`];
+  const espera = await segundosBloqueado(chaves);
+  if (espera > 0) return c.json({ error: mensagemBloqueio(espera) }, 429);
   const result = await loginOwnerPin(c, tenant, String(body?.pin ?? ""));
-  if (!result.ok) return c.json({ error: result.error }, 401);
+  if (!result.ok) {
+    await registrarTentativa(chaves[0], LIMITE_CONTA);
+    await registrarTentativa(chaves[1], LIMITE_IP);
+    return c.json({ error: result.error }, 401);
+  }
+  await limparTentativas(chaves[0]);
   return c.json({ ok: true, token: result.token, tenant });
 });
 
 ownerRoutes.get("/api/owner/status", async (c) => {
   const tenant = tenantId(c);
   const hasPin = await ownerHasPin(c, tenant);
-  return c.json({ tenant, hasPin, accessConfigured: accessConfigured(c) });
+  return c.json({ tenant, hasPin });
 });
 
 ownerRoutes.get("/api/owner/me", async (c) => {
-  const owner = await requireOwnerStrict(c);
+  const owner = await requireOwnerStrict(c as never);
   if (!owner) return c.json({ error: "Login necessário." }, 401);
-  return c.json({ tenant: owner.tenant, email: owner.email ?? null, iss: owner.iss ?? null });
+  return c.json({ tenant: owner.tenant, iss: owner.iss ?? null });
 });
 
 /* ---------- Resumo e caixa ---------- */
@@ -75,7 +98,7 @@ ownerRoutes.get("/api/owner/resumo", async (c) => {
   const data = c.req.query("data") ?? todayISO();
   const resumo = await resumoDoDia(tenant, data);
   const settings = await getSettings(tenant);
-  return c.json({ ...resumo, consultorioNome: settings.nome || (c.env?.FACIN_SHOP_NAME as string) || "Consultório Piloto" });
+  return c.json({ ...resumo, consultorioNome: await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined) });
 });
 
 ownerRoutes.get("/api/owner/caixa", async (c) => {
@@ -101,16 +124,18 @@ ownerRoutes.get("/api/owner/agendamentos", async (c) => {
   } else if (pacienteId > 0) {
     rows = await query(
       `SELECT b.*, c.name as paciente_name, c.phone as paciente_phone, s.name as sessao_name, st.name as psicologo_name
-       FROM agendamentos b LEFT JOIN pacientes c ON c.id = b.paciente_id
-       LEFT JOIN sessoes s ON s.id = b.sessao_id LEFT JOIN psicologos st ON st.id = b.psicologo_id
+       FROM agendamentos b LEFT JOIN pacientes c ON c.id = b.paciente_id AND c.tenant_id = b.tenant_id
+       LEFT JOIN sessoes s ON s.id = b.sessao_id AND s.tenant_id = b.tenant_id
+       LEFT JOIN psicologos st ON st.id = b.psicologo_id AND st.tenant_id = b.tenant_id
        WHERE b.tenant_id = ? AND b.paciente_id = ? ORDER BY b.scheduled_date DESC, b.start_time DESC`,
       [tenant, pacienteId],
     );
   } else {
     rows = await query(
       `SELECT b.*, c.name as paciente_name, c.phone as paciente_phone, s.name as sessao_name, st.name as psicologo_name
-       FROM agendamentos b LEFT JOIN pacientes c ON c.id = b.paciente_id
-       LEFT JOIN sessoes s ON s.id = b.sessao_id LEFT JOIN psicologos st ON st.id = b.psicologo_id
+       FROM agendamentos b LEFT JOIN pacientes c ON c.id = b.paciente_id AND c.tenant_id = b.tenant_id
+       LEFT JOIN sessoes s ON s.id = b.sessao_id AND s.tenant_id = b.tenant_id
+       LEFT JOIN psicologos st ON st.id = b.psicologo_id AND st.tenant_id = b.tenant_id
        WHERE b.tenant_id = ? ORDER BY b.scheduled_date DESC, b.start_time DESC LIMIT 200`,
       [tenant],
     );
@@ -126,7 +151,7 @@ ownerRoutes.get("/api/owner/agendamentos/:id", async (c) => {
   if (!booking) return c.json({ error: "Agendamento não encontrado." }, 404);
   const produtos = await query(
     `SELECT ap.*, p.name as produto_name FROM agendamento_produtos ap
-     LEFT JOIN produtos p ON p.id = ap.produto_id WHERE ap.tenant_id = ? AND ap.agendamento_id = ?`,
+     LEFT JOIN produtos p ON p.id = ap.produto_id AND p.tenant_id = ap.tenant_id WHERE ap.tenant_id = ? AND ap.agendamento_id = ?`,
     [tenant, booking.id],
   );
   return c.json({ ...booking, produtos });
@@ -152,14 +177,15 @@ ownerRoutes.post("/api/owner/agendamentos", async (c) => {
       data: String(body.data ?? ""),
       hora: String(body.hora ?? ""),
       observacoes: body.observacoes ?? "",
-      termoAceito: true,
+      // O termo é do paciente: pelo painel, o agendamento nasce com ele pendente.
+      termoAceito: false,
       origem: "painel",
     },
     (c.env ?? {}) as Record<string, unknown>,
   );
   if (!result.ok) return c.json({ error: result.error }, result.codigo === "plano" ? 403 : 400);
   const settings = await getSettings(tenant);
-  const consultorioNome = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Consultório Piloto";
+  const consultorioNome = await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const apt = await carregarAgendamentoFila(tenant, result.bookingId!);
   if (apt) await gerarFilaParaAgendamento(tenant, consultorioNome, apt, settings.lembrete_janelas);
   return c.json({ ok: true, identifier: result.identifier, lista_espera: result.listaEspera }, 201);
@@ -302,6 +328,32 @@ function crud(table: string, cols: string[], required: string[], defaults: Recor
   return r;
 }
 
+/* ---------- Direitos do titular (LGPD art. 18) ---------- */
+
+// Exporta TUDO de um paciente (cadastro, prontuário, evoluções, agendamentos,
+// pacotes, assinaturas, lembretes e mensagens) num JSON para download.
+ownerRoutes.get("/api/owner/pacientes/:id/exportar", async (c) => {
+  if (!(await guard(c as never))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c as never);
+  const pacienteId = Number(c.req.param("id"));
+  const dados = await exportarPaciente(tenant, pacienteId);
+  if (!dados) return c.json({ error: "Paciente não encontrado." }, 404);
+  c.header("content-disposition", `attachment; filename="paciente-${pacienteId}.json"`);
+  c.header("cache-control", "no-store");
+  return c.json(dados);
+});
+
+// Apagar um paciente apaga também prontuário, evoluções e agendamentos dele.
+// Registrada antes do CRUD para valer no lugar do DELETE simples.
+ownerRoutes.delete("/api/owner/pacientes/:id", async (c) => {
+  if (!(await guard(c as never))) return c.json({ error: "Login necessário." }, 401);
+  const tenant = tenantId(c as never);
+  if (!(await apagarPaciente(tenant, Number(c.req.param("id"))))) {
+    return c.json({ error: "Paciente não encontrado." }, 404);
+  }
+  return c.json({ ok: true });
+});
+
 ownerRoutes.route("/api/owner/pacientes", crud("pacientes", ["name", "email", "phone", "nao_receber_whatsapp", "assinante", "assinatura_desde"], ["name", "phone"], { email: "", nao_receber_whatsapp: 0, assinante: 0, assinatura_desde: "" }));
 ownerRoutes.route("/api/owner/psicologos", crud("psicologos", ["name", "email", "title", "crp", "color", "comissao_percent"], ["name"], { email: "", title: "", crp: "", color: "#12663D", comissao_percent: 0 }));
 ownerRoutes.route("/api/owner/sessoes", crud("sessoes", ["name", "description", "duration", "price", "capacidade", "color", "category"], ["name"], { description: "", color: "#12663D", category: "sessao" }));
@@ -339,7 +391,7 @@ ownerRoutes.get("/api/owner/pacientes/:id/pacotes", async (c) => {
   const tenant = tenantId(c);
   const rows = await query(
     `SELECT pa.*, p.nome as pacote_nome FROM pacotes_pacientes pa
-     LEFT JOIN pacotes p ON p.id = pa.pacote_id
+     LEFT JOIN pacotes p ON p.id = pa.pacote_id AND p.tenant_id = pa.tenant_id
      WHERE pa.tenant_id = ? AND pa.paciente_id = ? ORDER BY pa.comprado_em DESC`,
     [tenant, Number(c.req.param("id"))],
   );

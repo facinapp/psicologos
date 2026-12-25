@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { bindDatabase, d1Database, type Database } from "./db.ts";
 import { ensureSeeded } from "./seed.ts";
-import { resolveTenantId } from "./lib/tenancy.ts";
-import { requireOwner, requireOwnerStrict } from "./lib/auth.ts";
+import { resolveTenantId, DEFAULT_TENANT } from "./lib/tenancy.ts";
+import { requireOwner, requireOwnerStrict, parseOwnerToken } from "./lib/auth.ts";
 import { publicRoutes } from "./routes/public.ts";
 import { ownerRoutes } from "./routes/owner.ts";
 import { authRoutes } from "./routes/auth.ts";
@@ -25,10 +25,10 @@ export type Env = {
     FACIN_PIX_NOME?: string;
     FACIN_PIX_CIDADE?: string;
     FACIN_WHATSAPP?: string;
-    FACIN_OWNER_PIN?: string;
-    FACIN_JWT_SECRET?: string;
-    CF_ACCESS_TEAM_DOMAIN?: string;
-    CF_ACCESS_AUD?: string;
+    /** Client ID do Google (login com Google). Sem ele, as rotas do Google respondem 503. */
+    GOOGLE_CLIENT_ID?: string;
+    THELINKPAYS_URL?: string;
+    THELINKPAYS_SECRET?: string;
   };
   Variables: {
     tenantId: string;
@@ -41,8 +41,6 @@ const ABERTO = [
   "/api/auth/cadastro",
   "/api/auth/google",
   "/api/auth/google/cadastro",
-  "/api/auth/access/token",
-  "/api/auth/access/cadastro",
   "/api/owner/login",
   "/api/owner/setup",
   "/api/owner/status",
@@ -60,19 +58,29 @@ export function createApp(): Hono<Env> {
     } else {
       bindDatabase(d1Database(c.env.DB));
     }
-    c.set("tenantId", resolveTenantId(c as never));
+    // Sem ?tenant= nem x-facin-tenant, o tenant do Bearer vira o contexto
+    // (o painel só manda o token). Ler o claim não dá acesso: a guarda
+    // confere a assinatura com o segredo desse tenant.
+    let tenant = resolveTenantId(c as never);
+    if (tenant === DEFAULT_TENANT) {
+      const auth = c.req.header("authorization") ?? "";
+      const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
+      if (token) {
+        const claims = parseOwnerToken(token);
+        if (claims?.tenant && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(claims.tenant)) tenant = claims.tenant;
+      }
+    }
+    c.set("tenantId", tenant);
     configurarThelinkpays(c.env as never);
     await ensureSeeded();
     await next();
   });
 
-  // Guarda do dono: TUDO em /api/* exige login do dono, EXCETO a agenda
-  // pública, o status e as entradas de login/cadastro. /api/owner/* aceita
-  // JWT do Access válido OU token da conta/PIN (jwt_secret do tenant).
-  // Com o Access configurado, sem credencial válida é 401, nunca aberto.
-  // As demais rotas do dono usam requireOwner (piloto aberto só até o PIN
-  // existir e o Access estar desligado). A landing, a /agendar, a
-  // /p/<slug> e a /privacidade NUNCA passam por aqui.
+  // Guarda do dono: TUDO em /api/* exige o token do dono do tenant do
+  // pedido, EXCETO a agenda pública, o status e as entradas de
+  // login/cadastro. Não há modo aberto: sem token válido, 401, mesmo sem
+  // PIN criado. A landing, a /agendar, a /p/<slug> e a /privacidade NUNCA
+  // passam por aqui.
   app.use("/api/*", async (c, next) => {
     const path: string = c.req.path || "";
     if (path.startsWith("/api/public/") || ABERTO.includes(path)) {

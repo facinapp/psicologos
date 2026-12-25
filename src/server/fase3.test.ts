@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "./index.ts";
 import { makeTestDb } from "./test-db.ts";
+import { comoDono, usarBanco, agendamentoPorCodigo, planoPagoNoBanco } from "./test-helpers.ts";
 
 function isoOf(d: Date): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
@@ -14,11 +15,13 @@ function nextWorkday(): string {
 }
 
 function setup() {
-  const { db } = makeTestDb();
+  const { db, sqlite } = makeTestDb();
+  usarBanco(sqlite);
   const app = createApp();
   const env = { DB: db as never };
   const req = async (path: string, init?: RequestInit, headers?: Record<string, string>) => {
-    const res = await app.request(path, { ...init, headers: { "content-type": "application/json", ...(headers ?? {}) } }, env);
+    const comToken = await comoDono(sqlite, path, { "content-type": "application/json", ...(headers ?? {}) });
+    const res = await app.request(path, { ...init, headers: comToken }, env);
     const body = await res.json().catch(() => ({}));
     return { res, body: body as Record<string, any> };
   };
@@ -78,15 +81,25 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
     }),
   }, auth(token));
   assert.equal(booked.res.status, 201);
+  // Prontuário e evolução do paciente têm de ir junto na troca.
+  const pacienteId = agendamentoPorCodigo(booked.body.identifier).paciente_id;
+  const pront = await req(`/api/owner/pacientes/${pacienteId}/prontuario`, {
+    method: "PUT", body: JSON.stringify({ queixa_principal: "Ansiedade" }),
+  }, { ...auth(token), "x-facin-tenant": tenant });
+  assert.equal(pront.res.status, 200);
+  const evo = await req(`/api/owner/pacientes/${pacienteId}/evolucoes`, {
+    method: "POST", body: JSON.stringify({ anotacao: "Primeira sessão." }),
+  }, { ...auth(token), "x-facin-tenant": tenant });
+  assert.equal(evo.res.status, 201);
   const slug = await req("/api/auth/slug", {
     method: "POST",
     body: JSON.stringify({ slug: "acolher" }),
   }, { ...auth(token), "x-facin-tenant": tenant });
   assert.equal(slug.res.status, 200);
   assert.equal(slug.body.tenant, "acolher");
-  const meus = await req("/api/public/meus-agendamentos?telefone=(81) 99999-1111&tenant=acolher");
+  const meus = await req(`/api/public/meus-agendamentos?telefone=(81) 99999-1111&codigo=${booked.body.identifier}&tenant=acolher`);
   assert.equal(meus.body.agendamentos.length, 1);
-  assert.equal(meus.body.agendamentos[0].identifier, "SES-1");
+  assert.equal(meus.body.agendamentos[0].identifier, booked.body.identifier);
   // O token antigo vale para o tenant antigo; depois da troca, é preciso
   // entrar de novo para o token valer para o slug novo.
   const stale = await req("/api/auth/slug", {
@@ -105,6 +118,15 @@ test("fase3: trocar o slug move o tenant sem perder os dados", async () => {
     body: JSON.stringify({ slug: "default" }),
   }, { ...auth(relogin.body.token as string), "x-facin-tenant": "acolher" });
   assert.equal(bad.res.status, 400);
+  const novo = { ...auth(relogin.body.token as string), "x-facin-tenant": "acolher" };
+  const prontNovo = await req(`/api/owner/pacientes/${pacienteId}/prontuario`, undefined, novo);
+  assert.equal(prontNovo.res.status, 200);
+  assert.equal(prontNovo.body.prontuario.queixa_principal, "Ansiedade");
+  const evoNovo = await req(`/api/owner/pacientes/${pacienteId}/evolucoes`, undefined, novo);
+  assert.equal(evoNovo.body.evolucoes.length, 1);
+  // Uma troca só: a segunda é com o suporte.
+  const segunda = await req("/api/auth/slug", { method: "POST", body: JSON.stringify({ slug: "acolher-2" }) }, novo);
+  assert.equal(segunda.res.status, 403);
 });
 
 test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1 crédito", async () => {
@@ -118,7 +140,7 @@ test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1
     }),
   });
   assert.equal(booked.res.status, 201);
-  const pacienteId = booked.body.booking.paciente_id as number;
+  const pacienteId = agendamentoPorCodigo(booked.body.identifier).paciente_id as number;
   const compra = await req(`/api/owner/pacientes/${pacienteId}/pacote`, {
     method: "POST",
     body: JSON.stringify({ pacote_id: 1, forma_pagamento: "pix" }),
@@ -137,7 +159,7 @@ test("fase3: pacote dá crédito — agendamento com pacote custa R$ 0 e gasta 1
   const pacotes = await req(`/api/owner/pacientes/${pacienteId}/pacotes`);
   assert.equal(pacotes.body.pacotes[0].creditos_restantes, 3);
   // Cancelar devolve o crédito.
-  const cancel = await req(`/api/owner/agendamentos/${comPacote.body.booking.id}/status`, {
+  const cancel = await req(`/api/owner/agendamentos/${agendamentoPorCodigo(comPacote.body.identifier).id}/status`, {
     method: "PATCH", body: JSON.stringify({ status: "cancelado" }),
   });
   assert.equal(cancel.res.status, 200);
@@ -155,7 +177,7 @@ test("fase3: assinatura ativa cobre a sessao; pagamento mensal é registrado", a
       data: date, hora: "08:00", termo_aceito: true,
     }),
   });
-  const pacienteId = booked.body.booking.paciente_id as number;
+  const pacienteId = agendamentoPorCodigo(booked.body.identifier).paciente_id as number;
   const ass = await req(`/api/owner/pacientes/${pacienteId}/assinatura`, {
     method: "POST",
     body: JSON.stringify({ sessoes_mes: 8, preco_mensal: 260 }),
@@ -199,7 +221,7 @@ test("fase3: sinal fixo sem Pix configurado fica isento; com sinal, a fila é ge
   });
   assert.equal(booked.res.status, 201);
   assert.equal(booked.body.sinal_valor, 10);
-  assert.equal(booked.body.booking.sinal_status, "isento");
+  assert.equal(agendamentoPorCodigo(booked.body.identifier).sinal_status, "isento");
   assert.equal(booked.body.pix_payload, "");
   // 1 confirmação + 2 lembretes (janelas padrão 1440 e 120 min).
   const fila = await req("/api/lembretes");
@@ -210,7 +232,7 @@ test("fase3: sinal fixo sem Pix configurado fica isento; com sinal, a fila é ge
   // Gerar de novo não duplica.
   const gerar = await req("/api/lembretes/gerar", {
     method: "POST",
-    body: JSON.stringify({ agendamento_id: booked.body.booking.id }),
+    body: JSON.stringify({ agendamento_id: agendamentoPorCodigo(booked.body.identifier).id }),
   });
   assert.equal(gerar.body.total, 3);
   const fila2 = await req("/api/lembretes");
@@ -219,7 +241,7 @@ test("fase3: sinal fixo sem Pix configurado fica isento; com sinal, a fila é ge
   const conf = fila.body.fila.find((f: any) => f.tipo === "confirmacao");
   const enviado = await req(`/api/lembretes/${conf.id}/enviado`, { method: "POST" });
   assert.equal(enviado.res.status, 200);
-  const detalhe = await req(`/api/owner/agendamentos/${booked.body.booking.id}`);
+  const detalhe = await req(`/api/owner/agendamentos/${agendamentoPorCodigo(booked.body.identifier).id}`);
   assert.equal(detalhe.body.status, "confirmado");
 });
 
@@ -232,8 +254,8 @@ test("fase3: opt-out de WhatsApp não gera fila; retorno lista quem sumiu", asyn
       data: nextWorkday(), hora: "08:00", termo_aceito: true,
     }),
   });
-  const pacienteId = booked.body.booking.paciente_id as number;
-  const bookingId = booked.body.booking.id as number;
+  const pacienteId = agendamentoPorCodigo(booked.body.identifier).paciente_id as number;
+  const bookingId = agendamentoPorCodigo(booked.body.identifier).id as number;
   // Opt-out antes de gerar a fila: nada é gerado.
   await req(`/api/owner/pacientes/${pacienteId}/opt-out`, {
     method: "POST", body: JSON.stringify({ nao_receber_whatsapp: true }),
@@ -242,8 +264,8 @@ test("fase3: opt-out de WhatsApp não gera fila; retorno lista quem sumiu", asyn
     method: "POST", body: JSON.stringify({ agendamento_id: bookingId }),
   });
   assert.equal(gerar.body.total, 0);
-  // A lista de retorno é do plano pago. O teste registra o plano à mão.
-  await req("/api/owner/plano", { method: "POST", body: JSON.stringify({ plano: "pago" }) });
+  // A lista de retorno é do plano pago. O teste grava o pago como o thelinkpays.
+  planoPagoNoBanco("default");
   // Concluir a sessao e ver a lista de retorno.
   // Conclui via API: confirma e conclui com pagamento.
   await req(`/api/owner/agendamentos/${bookingId}/status`, { method: "PATCH", body: JSON.stringify({ status: "confirmado" }) });

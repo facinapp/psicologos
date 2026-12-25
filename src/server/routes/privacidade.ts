@@ -45,26 +45,35 @@ export const PRIVACIDADE_HTML = `<!doctype html>
   <h1>Política de Privacidade</h1>
   <p>psicologos.facin.app é o agendamento do consultório: sessões, horários e o painel de quem atende.</p>
 
+  <h2>Quem cuida dos seus dados</h2>
+  <p><strong>O consultório ou o psicólogo onde você agenda é o controlador</strong> dos seus dados (LGPD, art. 5º, VI): é ele quem decide para que os dados servem e quem responde pelo prontuário, como exige o Conselho Federal de Psicologia.</p>
+  <p><strong>O facin é o operador</strong> (LGPD, art. 5º, VII): fornece o sistema e guarda os dados em nome do consultório, só para o agendamento e o painel funcionarem, seguindo as instruções dele. O facin não usa os dados do paciente para outra finalidade.</p>
+
   <h2>Dados que coletamos</h2>
   <ul>
-    <li><strong>Do paciente</strong>, que agenda uma sessão: nome, telefone, agendamentos e sessões escolhidas.</li>
-    <li><strong>Do dono do consultório:</strong> quando ele entra com a conta Google, nome e e-mail da conta Google; quando cria a conta com e-mail e senha, o e-mail informado.</li>
+    <li><strong>Do paciente</strong>, que agenda uma sessão: nome, telefone, e-mail quando informado, agendamentos, sessões escolhidas, observações que ele mesmo escreve e a data e a hora em que aceitou o termo de consentimento.</li>
+    <li><strong>Registros clínicos</strong> que o psicólogo escreve no painel: prontuário (queixa, histórico, observações) e evolução das sessões. São dados de saúde (dado pessoal sensível, LGPD art. 11), tratados para a prestação do serviço de saúde e a tutela da saúde pelo profissional.</li>
+    <li><strong>Do consultório:</strong> nome e e-mail da conta (Google ou e-mail e senha), configurações e chave Pix.</li>
   </ul>
 
+  <h2>Consentimento</h2>
+  <p>O termo de consentimento é marcado pelo próprio paciente na agenda, nunca vem marcado e nunca é marcado pelo consultório no lugar dele. Guardamos a data e a hora do aceite.</p>
+
   <h2>Para que usamos os dados</h2>
-  <p>Usamos os dados para o agendamento, a lista de presença, o histórico de sessões e os lembretes.</p>
+  <p>Para o agendamento, o histórico de sessões, os lembretes e o registro clínico do consultório.</p>
 
   <h2>Prontuário e evolução</h2>
-  <p>O prontuário e a evolução das sessões ficam só com o consultório. Só o psicólogo responsável e o dono do consultório veem esses registros. Eles nunca aparecem na agenda pública nem saem do consultório.</p>
+  <p>O prontuário e a evolução ficam só no painel do consultório, protegido pelo login do dono. Eles nunca aparecem na agenda pública. A consulta pública de um agendamento pede o telefone e o código do agendamento, e mostra só data, hora, sessão, psicólogo e situação.</p>
 
   <h2>Compartilhamento</h2>
-  <p>Não vendemos os seus dados nem os compartilhamos com terceiros. Só o necessário para o aplicativo funcionar, a hospedagem na Cloudflare e o login via Google.</p>
+  <p>Não vendemos os dados. Para o sistema funcionar, os dados ficam na hospedagem da Cloudflare, e o login do consultório pode usar o Google. Os lembretes que o consultório manda pelo WhatsApp passam pelo WhatsApp, com nome, data e horário da sessão.</p>
 
-  <h2>Exclusão dos dados</h2>
-  <p>Para pedir a exclusão dos seus dados, fale com o consultório onde você agendou. Apagamos os dados do paciente (nome, telefone e histórico de agendamentos) em até 30 dias.</p>
+  <h2>Seus direitos (titular)</h2>
+  <p>Você, titular dos dados, pode pedir acesso, correção, cópia (portabilidade) ou exclusão dos seus dados, e revogar o consentimento (LGPD, art. 18). <strong>Faça o pedido ao consultório onde você agendou</strong>, que é o controlador: o painel permite a ele exportar todos os seus dados num arquivo e apagar você com todos os seus registros (prontuário, evoluções e agendamentos). Registros clínicos podem ter guarda mínima exigida pelo Conselho Federal de Psicologia; nesse caso o consultório explica o prazo.</p>
+  <p>Se não conseguir falar com o consultório, escreva para o facin (operador) em <a href="mailto:usefacin@gmail.com">usefacin@gmail.com</a>, com o nome do consultório: encaminhamos o pedido ao consultório e ajudamos a cumprir.</p>
 
   <h2>Contato</h2>
-  <p><a href="mailto:usefacin@gmail.com">usefacin@gmail.com</a></p>
+  <p>Consultório: pelo WhatsApp ou endereço na página de agendamento. facin (operador): <a href="mailto:usefacin@gmail.com">usefacin@gmail.com</a></p>
 
   <p><a class="voltar" href="/">← Voltar para o agendamento</a></p>
   <footer>psicologos.facin.app. Sessões e horários do consultório.</footer>

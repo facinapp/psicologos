@@ -5,7 +5,7 @@
 import { Hono } from "hono";
 import { tenantId } from "../lib/tenancy.ts";
 import { requireOwner } from "../lib/auth.ts";
-import { getSettings } from "../lib/settings.ts";
+import { getSettings, nomeDaLoja } from "../lib/settings.ts";
 import { listarRetorno } from "../lib/retencao.ts";
 import { retornoMessage, waMeLink } from "../../shared/mensagens.ts";
 import { instante, textoProposta, visaoPlano } from "../lib/plano.ts";
@@ -31,7 +31,7 @@ retencaoRoutes.get("/api/retencao/retorno", async (c) => {
     }, 403);
   }
   const settings = await getSettings(tenant);
-  const consultorioNome = (c.env?.FACIN_SHOP_NAME as string) || settings.nome || "Consultório Piloto";
+  const consultorioNome = await nomeDaLoja(tenant, settings, c.env as Record<string, unknown> | undefined);
   const rows = await listarRetorno(tenant, settings.retorno_dias, todayISO());
   const lista = rows.map((r) => {
     const mensagem = retornoMessage({

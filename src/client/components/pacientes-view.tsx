@@ -36,6 +36,7 @@ export function PacientesView() {
   const [forma, setForma] = useState("pix");
   const [sessoesMes, setSessoesMes] = useState(4);
   const [precoMes, setPrecoMes] = useState(400);
+  const [confirmarApagar, setConfirmarApagar] = useState(false);
 
   function abrirNova() {
     setForm(VAZIO);
@@ -47,6 +48,7 @@ export function PacientesView() {
 
   async function abrir(p: Paciente) {
     setEditando(p);
+    setConfirmarApagar(false);
     setCriando(false);
     setForm({ name: p.name, phone: p.phone, email: p.email ?? "" });
     setAviso("");
@@ -115,6 +117,38 @@ export function PacientesView() {
     try {
       await api("POST", `/api/owner/pacientes/${editando.id}/opt-out`, { nao_receber_whatsapp: valor });
       setEditando({ ...editando, nao_receber_whatsapp: valor ? 1 : 0 });
+      await rec.recarregar();
+    } catch (e) {
+      setAviso((e as Error).message);
+    }
+  }
+
+  /** LGPD art. 18: cópia de TODOS os dados do paciente num arquivo JSON. */
+  async function exportar() {
+    if (!editando) return;
+    setAviso("");
+    try {
+      const dados = await api<unknown>("GET", `/api/owner/pacientes/${editando.id}/exportar`);
+      const blob = new Blob([JSON.stringify(dados, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `paciente-${editando.id}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      setAviso((e as Error).message);
+    }
+  }
+
+  /** Apaga o paciente com prontuário, evoluções e agendamentos. Não tem volta. */
+  async function apagar() {
+    if (!editando) return;
+    setAviso("");
+    try {
+      await api("DELETE", `/api/owner/pacientes/${editando.id}`);
+      setConfirmarApagar(false);
+      setEditando(null);
       await rec.recarregar();
     } catch (e) {
       setAviso((e as Error).message);
@@ -224,6 +258,21 @@ export function PacientesView() {
               <button type="button" class="btn-secondary" style={{ marginTop: 12 }} onClick={criarAssinatura}>
                 Ativar assinatura
               </button>
+
+              <h2 class="secao">Dados do paciente (LGPD)</h2>
+              <p class="subtitulo">A pedido do paciente: cópia de todos os dados dele, ou exclusão com prontuário, evoluções e agendamentos.</p>
+              <button type="button" class="btn-secondary" onClick={exportar}>Exportar dados (JSON)</button>
+              {!confirmarApagar ? (
+                <button type="button" class="btn-ghost" style={{ marginTop: 12, color: "#8B1D1D" }} onClick={() => setConfirmarApagar(true)}>
+                  Apagar paciente e todos os registros
+                </button>
+              ) : (
+                <Card>
+                  <p style={{ margin: 0 }}>Apagar {editando.name} com prontuário, evoluções e agendamentos? Não dá para desfazer.</p>
+                  <button type="button" class="btn-primary" style={{ marginTop: 12, background: "#8B1D1D" }} onClick={apagar}>Apagar tudo</button>
+                  <button type="button" class="btn-ghost" onClick={() => setConfirmarApagar(false)}>Cancelar</button>
+                </Card>
+              )}
             </>
           )}
           <button type="button" class="btn-ghost" onClick={() => { setCriando(false); setEditando(null); }}>Voltar para a lista</button>
